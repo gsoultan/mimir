@@ -38,7 +38,7 @@
 //
 //	train, held := log.Split(0.2, 1)
 //	q, err := rl.FittedQ(ctx, train, rl.OfflineConfig{})
-//	est, err := q.Estimate(ctx, held, 1)
+//	est, err := q.Estimate(ctx, train, held, 1)
 package rl
 
 import (

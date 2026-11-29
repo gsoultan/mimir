@@ -74,7 +74,7 @@ func TestFittedQLooksAhead(t *testing.T) {
 	}
 	// The estimate, from walks it didn't learn from, beats walking at
 	// random, and says what was done as it was.
-	est, err := q.Estimate(ctx, held, 1)
+	est, err := q.Estimate(ctx, train, held, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestFittedQNoSituation(t *testing.T) {
 	if s := q.Shape(); s.Behavior != nil || len(s.Shares) != 2 || math.Abs(s.Shares[0]-0.5) > 1e-9 {
 		t.Errorf("shape %+v", s)
 	}
-	if _, err := q.Estimate(ctx, l, 1); err != nil {
+	if _, err := q.Estimate(ctx, l, l, 1); err != nil {
 		t.Error(err)
 	}
 }

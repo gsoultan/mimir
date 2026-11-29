@@ -307,30 +307,9 @@ func FittedQ(ctx context.Context, l Log, c OfflineConfig) (*Q, error) {
 	c = c.resolve()
 	f, k := l.Features, l.Actions
 	// Every decision, its situation and action, and its next situation.
-	n := l.Steps()
-	sa := tabular.Data{Features: f + k, X: make([]float32, 0, n*(f+k)), Y: make([]float32, n)}
-	obs := make([]float32, 0, n*f)
-	acts := make([]float32, 0, n)
-	reward := make([]float64, 0, n)
-	next := make([]int, 0, n) // the row of the next decision, or -1 at the end
-	for _, e := range l.Episodes {
-		base := len(reward)
-		for t := range e.Steps() {
-			s := e.Obs[t*f : (t+1)*f]
-			obs = append(obs, s...)
-			sa.X = append(sa.X, s...)
-			for a := range k {
-				sa.X = append(sa.X, b2f(a == e.Action[t]))
-			}
-			acts = append(acts, float32(e.Action[t]))
-			reward = append(reward, e.Reward[t])
-			if t+1 < e.Steps() {
-				next = append(next, base+t+1)
-			} else {
-				next = append(next, -1)
-			}
-		}
-	}
+	obs, acts, reward, next := flatten(l)
+	n := len(acts)
+	sa := tabular.Data{Features: f + k, X: everyTaken(obs, acts, f, k), Y: make([]float32, n)}
 	opts := func(seed uint64) []tree.Option {
 		return []tree.Option{tree.Trees(c.Trees), tree.LearningRate(c.LearningRate), tree.MaxDepth(c.MaxDepth), tree.MinLeaf(c.MinLeaf), tree.Seed(seed)}
 	}
@@ -355,16 +334,7 @@ func FittedQ(ctx context.Context, l Log, c OfflineConfig) (*Q, error) {
 		}
 	}
 	// Every situation with every action, to read each round's values.
-	every := make([]float32, 0, n*k*(f+k))
-	for i := range n {
-		s := obs[i*f : (i+1)*f]
-		for a := range k {
-			every = append(every, s...)
-			for b := range k {
-				every = append(every, b2f(a == b))
-			}
-		}
-	}
+	every := everyAction(obs, n, f, k)
 	for i, r := range reward {
 		sa.Y[i] = float32(r)
 	}
@@ -464,96 +434,105 @@ type Estimate struct {
 }
 
 // Estimate estimates, from held, what following q would likely bring
-// per episode, by consistent weighted per-decision importance sampling
-// (Thomas, 2015): each episode's rewards count as much as its decisions
-// so far were what q would pick, against how likely they were as the
-// log was run. It counts totals, undiscounted. q picks its best action
-// but, for the estimate, another action it counts on a tenth of the
-// time, since a log seldom holds a long run of exactly its picks.
-func (q *Q) Estimate(ctx context.Context, held Log, seed uint64) (Estimate, error) {
-	if err := held.check(); err != nil {
+// per episode, by weighted doubly robust off-policy evaluation (Thomas
+// and Brunskill, 2016). Each episode's rewards count as much as its
+// decisions so far were what q would pick, against how likely they were
+// as the log was run; and fitted Q evaluation (Le, Voloshin and Yue,
+// 2019) learns from train what following q brings from each situation,
+// to steady the sum where the weights swing, as they do on long
+// episodes. It counts totals, undiscounted. q picks its best action but,
+// for the estimate, another action it counts on a tenth of the time,
+// since a log seldom holds a long run of exactly its picks.
+func (q *Q) Estimate(ctx context.Context, train, held Log, seed uint64) (Estimate, error) {
+	s := q.shape
+	for _, l := range []Log{train, held} {
+		if err := l.check(); err != nil {
+			return Estimate{}, err
+		}
+		if l.Features != s.Features || l.Actions != s.Actions {
+			return Estimate{}, fmt.Errorf("%w: %d numbers and %d actions, for a Q of %d and %d", ErrLog, l.Features, l.Actions, s.Features, s.Actions)
+		}
+	}
+	k := s.Actions
+	piTrain, _, _, err := q.follow(ctx, train)
+	if err != nil {
 		return Estimate{}, err
 	}
-	s := q.shape
-	if held.Features != s.Features || held.Actions != s.Actions {
-		return Estimate{}, fmt.Errorf("%w: %d numbers and %d actions, for a Q of %d and %d", ErrLog, held.Features, held.Actions, s.Features, s.Actions)
+	pi, pb, best, err := q.follow(ctx, held)
+	if err != nil {
+		return Estimate{}, err
 	}
-	const explore = 0.1
-	f, k := s.Features, s.Actions
-	type episode struct{ w, r []float64 } // cumulative weight and reward by step
+	span := typicalSpan(train)
+	values, err := evaluatePolicy(ctx, train, piTrain, span, seed)
+	if err != nil {
+		return Estimate{}, err
+	}
+	heldObs, _, _, _ := flatten(held)
+	qpi := values.Predict(everyAction(withLeft(heldObs, stepsLeft(held, span), s.Features), held.Steps(), s.Features+1, k))
+
+	// By step: the weight so far, the reward, the value of the action
+	// taken and of the situation, following q.
+	type episode struct{ w, r, qa, vs []float64 }
 	eps := make([]episode, len(held.Episodes))
 	var est Estimate
-	agree, decisions := 0, 0
+	agree, row := 0, 0
 	for i, e := range held.Episodes {
-		if err := ctx.Err(); err != nil {
-			return Estimate{}, err
-		}
-		n := e.Steps()
-		v, err := rows(ctx, q, e.Obs, n, f)
-		if err != nil {
-			return Estimate{}, err
-		}
-		pb, err := q.chances(ctx, e.Obs, n)
-		if err != nil {
-			return Estimate{}, err
-		}
 		w := 1.0
-		for t := range n {
-			vt := v[t*k : (t+1)*k]
-			best := argmax(vt)
-			// The actions q counts on here: those valued as they are.
-			var counted []int
-			if q.Behavior != nil && s.Support > 0 {
-				p := pb[t*k : (t+1)*k]
-				top := slices.Max(p)
-				for a := range k {
-					if float64(p[a]) >= s.Support*float64(top) {
-						counted = append(counted, a)
-					}
-				}
-			} else {
-				for a := range k {
-					counted = append(counted, a)
-				}
-			}
+		for t := range e.Steps() {
 			a := e.Action[t]
-			pe := 0.0
-			if slices.Contains(counted, a) {
-				pe = explore / float64(len(counted))
-			}
-			if a == best {
-				pe += 1 - explore
+			if a == best[row] {
 				agree++
 			}
-			w *= pe / max(float64(pb[t*k+a]), 0.01)
+			var vs float64
+			for b := range k {
+				vs += float64(pi[row*k+b]) * float64(qpi[row*k+b])
+			}
+			w *= float64(pi[row*k+a]) / max(float64(pb[row*k+a]), 0.01)
 			eps[i].w = append(eps[i].w, w)
 			eps[i].r = append(eps[i].r, e.Reward[t])
-			decisions++
+			eps[i].qa = append(eps[i].qa, float64(qpi[row*k+a]))
+			eps[i].vs = append(eps[i].vs, vs)
 			est.Logged += e.Reward[t]
+			row++
 		}
 	}
 	est.Episodes = len(eps)
 	est.Logged /= float64(len(eps))
-	est.Agrees = float64(agree) / float64(max(decisions, 1))
+	est.Agrees = float64(agree) / float64(max(row, 1))
 	value := func(pick []int) float64 {
 		longest := 0
 		for _, i := range pick {
 			longest = max(longest, len(eps[i].w))
 		}
+		// weight returns episode e's weight after step t, 1 before the
+		// first, and its last after its end.
+		weight := func(e episode, t int) float64 {
+			if t < 0 {
+				return 1
+			}
+			return e.w[min(t, len(e.w)-1)]
+		}
 		var total float64
 		for t := range longest {
-			var num, den float64
+			var den, before float64
+			for _, i := range pick {
+				den += weight(eps[i], t)
+				before += weight(eps[i], t-1)
+			}
 			for _, i := range pick {
 				e := eps[i]
-				if t < len(e.w) {
-					num += e.w[t] * e.r[t]
-					den += e.w[t]
-				} else {
-					den += e.w[len(e.w)-1]
+				if t >= len(e.w) {
+					continue
 				}
-			}
-			if den > 0 {
-				total += num / den
+				// The reward, less what was expected of the action taken,
+				// plus what was expected of the situation: their weighted
+				// sums cancel on average, and steady the estimate.
+				if den > 0 {
+					total += e.w[t] / den * (e.r[t] - e.qa[t])
+				}
+				if before > 0 {
+					total += weight(e, t-1) / before * e.vs[t]
+				}
 			}
 		}
 		// Per-step averages over every episode sum to the mean total.
@@ -583,7 +562,199 @@ func (q *Q) Estimate(ctx context.Context, held Log, seed uint64) (Estimate, erro
 	}
 	slices.Sort(vals)
 	est.Low, est.High = vals[draws/20], vals[draws-1-draws/20]
-	return est, nil
+	return est, ctx.Err()
+}
+
+// follow returns, for every decision of l in order, how likely q is to
+// take each action, for an estimate: its best a 0.9 share and the
+// actions it counts on there the rest; how likely each was as the log
+// was run; and q's best action.
+func (q *Q) follow(ctx context.Context, l Log) (pi, pb []float32, best []int, err error) {
+	const explore = 0.1
+	s := q.shape
+	k := s.Actions
+	obs, _, _, _ := flatten(l)
+	n := l.Steps()
+	v, err := rows(ctx, q, obs, n, s.Features)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if pb, err = q.chances(ctx, obs, n); err != nil {
+		return nil, nil, nil, err
+	}
+	pi = make([]float32, n*k)
+	best = make([]int, n)
+	for i := range n {
+		b := argmax(v[i*k : (i+1)*k])
+		best[i] = b
+		// The actions q counts on here: those valued as they are.
+		var counted []int
+		p := pb[i*k : (i+1)*k]
+		top := slices.Max(p)
+		for a := range k {
+			if q.Behavior == nil || s.Support <= 0 || float64(p[a]) >= s.Support*float64(top) {
+				counted = append(counted, a)
+			}
+		}
+		for _, a := range counted {
+			pi[i*k+a] += float32(explore / float64(len(counted)))
+		}
+		pi[i*k+b] += 1 - explore
+	}
+	return pi, pb, best, nil
+}
+
+// evaluatePolicy learns, by fitted Q evaluation with gradient-boosted
+// trees, the total, undiscounted, each action leads to from a situation
+// of l when the policy whose chances of each action at every decision
+// pi holds is followed after it, for as many steps as the log has left
+// (see stepsLeft), which it reads after the situation's numbers: a log
+// stops at a date, not where a journey's future does, so the same
+// situation is worth more with more of the log to come. It looks as many
+// steps ahead as l's longest episode, up to 60.
+func evaluatePolicy(ctx context.Context, l Log, pi []float32, span int, seed uint64) (*tree.Model, error) {
+	f, k := l.Features+1, l.Actions
+	obs, acts, reward, next := flatten(l)
+	obs = withLeft(obs, stepsLeft(l, span), l.Features)
+	n := len(acts)
+	sa := tabular.Data{Features: f + k, X: everyTaken(obs, acts, f, k), Y: make([]float32, n)}
+	every := everyAction(obs, n, f, k)
+	longest := 0
+	for _, e := range l.Episodes {
+		longest = max(longest, e.Steps())
+	}
+	rounds := min(longest, 60)
+	for i, r := range reward {
+		sa.Y[i] = float32(r)
+	}
+	var m *tree.Model
+	var err error
+	for round := range rounds {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if m, err = tree.GradientBoosting(ctx, sa, tabular.Regression, tree.Trees(100), tree.LearningRate(0.1), tree.MaxDepth(6), tree.MinLeaf(5), tree.Seed(seed+uint64(round))); err != nil {
+			return nil, err
+		}
+		if round == rounds-1 {
+			break
+		}
+		v := m.Predict(every)
+		var moved, size float64
+		for i := range n {
+			y := reward[i]
+			if j := next[i]; j >= 0 {
+				for a := range k {
+					y += float64(pi[j*k+a]) * float64(v[j*k+a])
+				}
+			}
+			moved += math.Abs(y - float64(sa.Y[i]))
+			size += math.Abs(y)
+			sa.Y[i] = float32(y)
+		}
+		if round > 0 && moved <= 1e-3*max(size, 1e-9) {
+			return tree.GradientBoosting(ctx, sa, tabular.Regression, tree.Trees(100), tree.LearningRate(0.1), tree.MaxDepth(6), tree.MinLeaf(5), tree.Seed(seed+uint64(round+1)))
+		}
+	}
+	return m, nil
+}
+
+// typicalSpan returns how many decisions an episode of l that didn't end
+// holds at most: how long the log runs.
+func typicalSpan(l Log) int {
+	span, longest := 0, 0
+	for _, e := range l.Episodes {
+		longest = max(longest, e.Steps())
+		if !e.Ended {
+			span = max(span, e.Steps())
+		}
+	}
+	if span == 0 {
+		return longest
+	}
+	return span
+}
+
+// stepsLeft returns, for every decision of l in order, how many
+// decisions the log has left of its episode, itself included: to its
+// end, or, for one that ended for good, as many as span would leave.
+func stepsLeft(l Log, span int) []float32 {
+	out := make([]float32, 0, l.Steps())
+	for _, e := range l.Episodes {
+		n := e.Steps()
+		if e.Ended {
+			n = max(n, span)
+		}
+		for t := range e.Steps() {
+			out = append(out, float32(n-t))
+		}
+	}
+	return out
+}
+
+// withLeft returns situations of obs, f numbers each, each followed by
+// its steps left.
+func withLeft(obs, left []float32, f int) []float32 {
+	out := make([]float32, 0, len(left)*(f+1))
+	for i, h := range left {
+		out = append(out, obs[i*f:(i+1)*f]...)
+		out = append(out, h)
+	}
+	return out
+}
+
+// flatten returns every decision of l in order: its situation, action
+// and reward, and the row of the next decision of its episode, or -1
+// after the last.
+func flatten(l Log) (obs, acts []float32, reward []float64, next []int) {
+	n := l.Steps()
+	obs = make([]float32, 0, n*l.Features)
+	acts = make([]float32, 0, n)
+	reward = make([]float64, 0, n)
+	next = make([]int, 0, n)
+	for _, e := range l.Episodes {
+		base := len(reward)
+		obs = append(obs, e.Obs...)
+		for t, a := range e.Action {
+			acts = append(acts, float32(a))
+			reward = append(reward, e.Reward[t])
+			if t+1 < e.Steps() {
+				next = append(next, base+t+1)
+			} else {
+				next = append(next, -1)
+			}
+		}
+	}
+	return obs, acts, reward, next
+}
+
+// everyTaken returns each situation of obs with a one-hot of the action
+// taken in it.
+func everyTaken(obs, acts []float32, f, k int) []float32 {
+	x := make([]float32, 0, len(acts)*(f+k))
+	for i, a := range acts {
+		x = append(x, obs[i*f:(i+1)*f]...)
+		for b := range k {
+			x = append(x, b2f(b == int(a)))
+		}
+	}
+	return x
+}
+
+// everyAction returns each of n situations of obs with each action in
+// turn, one-hot.
+func everyAction(obs []float32, n, f, k int) []float32 {
+	x := make([]float32, 0, n*k*(f+k))
+	for i := range n {
+		s := obs[i*f : (i+1)*f]
+		for a := range k {
+			x = append(x, s...)
+			for b := range k {
+				x = append(x, b2f(a == b))
+			}
+		}
+	}
+	return x
 }
 
 // chances returns how likely each action was in each of n situations

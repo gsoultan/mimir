@@ -746,14 +746,14 @@ after it, and a support rule, as in batch-constrained Q-learning, never
 values an action above what was tried often in situations like one, since
 the log can't say how it would go. `Estimate` then says, from episodes it
 didn't learn from, what following it would likely bring per episode
-against what was done, by weighted per-decision importance sampling, with
-a range and how many episodes the estimate rests on. `Record` logs a
+against what was done, by weighted doubly robust evaluation over fitted Q
+evaluation, with a range and how many episodes the estimate rests on. `Record` logs a
 policy run in any `Env`, to learn from offline.
 
 ```go
 train, held := log.Split(0.2, 1)               // whole episodes on each side
 q, err := rl.FittedQ(ctx, train, rl.OfflineConfig{Gamma: 0.9})
-est, err := q.Estimate(ctx, held, 1)           // est.Policy against est.Logged, per episode
+est, err := q.Estimate(ctx, train, held, 1)    // est.Policy against est.Logged, per episode
 next := q.Act(situation)                       // a Q is a Policy and an nn.Module
 ```
 
