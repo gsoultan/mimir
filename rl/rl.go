@@ -30,6 +30,15 @@
 // An environment is anything with the Env interface; CartPole, the
 // classic pole on a cart, and Chain, a corridor whose reward is at the
 // far end, come with the package.
+//
+// With no environment to try things in, FittedQ learns offline from a
+// Log of what was done, such as each customer's journey through offers
+// and calls, and Estimate says what following it would likely bring
+// against what was done:
+//
+//	train, held := log.Split(0.2, 1)
+//	q, err := rl.FittedQ(ctx, train, rl.OfflineConfig{})
+//	est, err := q.Estimate(ctx, held, 1)
 package rl
 
 import (
