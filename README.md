@@ -737,6 +737,26 @@ agent, err := rl.TrainPPO(ctx, func(uint64) rl.Env { return rl.NewCartPole() }, 
 score, err := rl.Evaluate(ctx, agent, rl.NewCartPole(), 10, 1) // 500, the most CartPole gives
 ```
 
+With no environment to try things in, `FittedQ` learns offline, from a
+log of what was done: episodes of situations, the action taken in each
+and what it brought, such as each customer's journey through offers and
+calls. It is fitted Q-iteration with gradient-boosted trees, so an action
+that pays now but costs later loses to one that pays off over the steps
+after it, and a support rule, as in batch-constrained Q-learning, never
+values an action above what was tried often in situations like one, since
+the log can't say how it would go. `Estimate` then says, from episodes it
+didn't learn from, what following it would likely bring per episode
+against what was done, by weighted doubly robust evaluation over fitted Q
+evaluation, with a range and how many episodes the estimate rests on. `Record` logs a
+policy run in any `Env`, to learn from offline.
+
+```go
+train, held := log.Split(0.2, 1)               // whole episodes on each side
+q, err := rl.FittedQ(ctx, train, rl.OfflineConfig{Gamma: 0.9})
+est, err := q.Estimate(ctx, train, held, 1)    // est.Policy against est.Logged, per episode
+next := q.Act(situation)                       // a Q is a Policy and an nn.Module
+```
+
 The examples write the same algorithms out step by step:
 `examples/rl/cartpole` simulates Gymnasium's CartPole-v1 in pure Go, and
 two examples learn it until the greedy policy's mean return over 100
