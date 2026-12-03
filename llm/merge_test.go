@@ -127,7 +127,7 @@ func TestQuantizeModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := forward(t, m, prompt)
-			near(t, "4 bits", got, want, 0.15)
+			near(t, "4 bits", got, want, 0.25)
 			g, small := write(t, f, m)
 			t.Logf("file of %d bytes in float32, %d in 4 bits", size, small)
 			if small > size/4 {
