@@ -498,6 +498,14 @@ for _, b := range batches {
 err = m.WriteAdapter(ctx, w, baseSHA256, "my fine-tune")
 ```
 
+To fit a larger model or longer examples on the same GPU, keep the
+base's float weights in bfloat16 with `SetPrecision(tensor.BFloat16)` and
+set `Recompute`, which recomputes each block's activations in the
+backward pass instead of keeping them all from the forward pass. The
+pairs stay in float32. On a Llama-shaped model of 12 blocks, a step over
+two sequences of 256 tokens took 213 MiB keeping the activations, 83 MiB
+recomputing them, and 56 MiB with the weights in bfloat16 as well.
+
 `Embedding` turns a text into the mean of the last block's outputs,
 scaled to length 1, for search.
 

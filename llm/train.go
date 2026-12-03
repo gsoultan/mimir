@@ -52,12 +52,68 @@ func (m *Model) Hidden(tokens *tensor.Tensor) *tensor.Tensor {
 	}
 	x := m.embed(tokens) // [B, S, embed]
 	for i, blk := range m.Blocks {
-		q, k, v := blk.project(blk.AttnNorm.Forward(x), c)
-		r := m.ropeOf(i)
-		q, k = r.Apply(q, 0), r.Apply(k, 0)
-		x = blk.rest(x, m.attend(i, q, k, v, 0), c)
+		f := func(in ...*tensor.Tensor) *tensor.Tensor {
+			x := in[0].Cast(tensor.Float32)
+			q, k, v := blk.project(blk.AttnNorm.Forward(x), c)
+			r := m.ropeOf(i)
+			q, k = r.Apply(q, 0), r.Apply(k, 0)
+			y := blk.rest(x, m.attend(i, q, k, v, 0), c)
+			if m.half {
+				y = y.Cast(tensor.BFloat16)
+			}
+			return y
+		}
+		if m.Recompute {
+			x = tensor.Checkpoint(f, x)
+		} else {
+			x = f(x)
+		}
 	}
-	return m.Norm.Forward(x)
+	return m.Norm.Forward(x.Cast(tensor.Float32))
+}
+
+// SetPrecision keeps the base model's float weights in dt: BFloat16 for
+// half their memory, as a fine-tune in bfloat16 does, or Float32 to undo
+// that. The products still compute in float32, from the weights cast as
+// they are read, and the LoRA pairs, which the optimizer steps, stay in
+// float32. With BFloat16, Hidden also hands each block's output to the
+// next in bfloat16, which halves the inputs that Recompute keeps.
+// Quantized weights stay as they are, and so do the norms and biases,
+// which are small. A weight cast to BFloat16 and back has lost the bits
+// bfloat16 has no room for.
+func (m *Model) SetPrecision(ctx context.Context, dt tensor.DType) error {
+	if dt != tensor.Float32 && dt != tensor.BFloat16 {
+		return fmt.Errorf("llm: weights in %s, want float32 or bfloat16: %w", dt, tensor.ErrDType)
+	}
+	ws := []*tensor.Param{m.Embed.Weight}
+	if m.Output.Weight != m.Embed.Weight {
+		ws = append(ws, m.Output.Weight)
+	}
+	for _, b := range m.Blocks {
+		for _, p := range b.projections() {
+			ws = append(ws, linearOf(*p).Weight)
+		}
+	}
+	vs := make([]*tensor.Tensor, 0, len(ws))
+	set := make([]*tensor.Param, 0, len(ws))
+	for _, p := range ws {
+		v := p.Value()
+		if from := v.DType(); from == dt || !from.IsFloat() {
+			continue
+		}
+		vs = append(vs, v.Cast(dt))
+		set = append(set, p)
+	}
+	if err := tensor.Realize(ctx, vs...); err != nil {
+		return fmt.Errorf("llm: weights in %s: %w", dt, err)
+	}
+	for i, p := range set {
+		if err := p.Set(vs[i]); err != nil {
+			return err
+		}
+	}
+	m.half = dt == tensor.BFloat16
+	return nil
 }
 
 // batch pads seqs with zeros to the length of the longest and returns

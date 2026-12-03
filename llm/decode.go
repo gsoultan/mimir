@@ -192,7 +192,7 @@ func (m *Model) stepLeaves(token int32, n, window int, caches []*nn.KVCache, rop
 func (m *Model) stepGraph(leaves []*tensor.Tensor, window int, caches []*nn.KVCache, fs []fused, rope *nn.RotaryEmbedding) ([]*tensor.Tensor, error) {
 	c := m.Config
 	tok, cos, sin, mask, pos := leaves[0], leaves[1], leaves[2], leaves[3], leaves[4]
-	x := m.Embed.Forward(tok) // [1, 1, embed]
+	x := m.Embed.Forward(tok).Cast(tensor.Float32) // [1, 1, embed]
 	targets := make([]*tensor.Tensor, 0, 2*len(caches)+1)
 	held := [][2]int{{0, 1}, {0, c.KVHeads}, {0, window}, {0, c.HeadDim}}
 	for i, b := range m.Blocks {

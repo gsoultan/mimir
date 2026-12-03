@@ -32,6 +32,11 @@
 // (spec/adapters.md), a few megabytes next to a base of gigabytes. A
 // runtime applies it to the base with mim.Model.ApplyLoRA, and ReadAdapter
 // puts it back on a Model to train it further or embed with it.
+//
+// Two settings fit a fine-tune of a larger model, or of longer examples,
+// in the same memory: SetPrecision(BFloat16) keeps the base's float
+// weights in bfloat16, and Recompute recomputes each block's activations
+// in Backward instead of keeping them all from the forward pass.
 package llm
 
 import (
@@ -284,8 +289,18 @@ type Model struct {
 	// LocalRope rotates the local blocks' queries and keys when they turn
 	// otherwise than the global ones' (Gemma 3); nil means Rope.
 	LocalRope *nn.RotaryEmbedding
+	// Recompute makes Hidden, and so Loss, recompute each block's
+	// activations in Backward instead of keeping them from the forward
+	// pass (see tensor.Checkpoint): a fine-tune then holds the input of
+	// every block and the activations of one block at a time, so longer
+	// examples and larger models fit in the same memory, for about a
+	// third more compute. The gradients are the same.
+	Recompute bool `nn:"-"`
 	// alpha is that of the LoRA pairs, for WriteAdapter.
 	alpha float64
+	// half is set when SetPrecision keeps the weights, and Hidden the
+	// blocks' inputs, in bfloat16.
+	half bool
 	// decoding holds the recorded decoding steps (see step).
 	decoding decoder
 }
@@ -495,7 +510,7 @@ func (m *Model) NewCaches(capacity int) []*nn.KVCache {
 // embed returns the embeddings of tokens, Int32 [B, S], as [B, S, Embed],
 // scaled by the square root of Embed for Gemma.
 func (m *Model) embed(tokens *tensor.Tensor) *tensor.Tensor {
-	x := m.Embed.Forward(tokens.To(m.Embed.Weight.Value().Device()))
+	x := m.Embed.Forward(tokens.To(m.Embed.Weight.Value().Device())).Cast(tensor.Float32)
 	if m.Config.gemma() {
 		x = x.Mul(tensor.Scalar(float32(math.Sqrt(float64(m.Config.Embed)))))
 	}
