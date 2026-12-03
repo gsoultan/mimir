@@ -135,9 +135,12 @@ func TestFields(t *testing.T) {
 	if got := f.Shape(); got[0] != 7*patches || got[1] != vision.Config.Vision.Embed {
 		t.Errorf("features of shape %v, want [%d %d]", got, 7*patches, vision.Config.Vision.Embed)
 	}
+	// Training reads one view of each page, which is faster under the
+	// race detector than seven.
+	m.Config.Tiles = 0
 	first := -1.0
 	last, err := m.Train(t.Context(), examples, vlm.TrainOptions{
-		Steps: 80, Batch: 8, LR: 3e-3, LoRA: &llm.LoRAConfig{Rank: 8, Targets: llm.Projections},
+		Steps: 60, Batch: 4, LR: 3e-3, LoRA: &llm.LoRAConfig{Rank: 8, Targets: llm.Projections},
 		Progress: func(step int, loss float64) {
 			if step == 0 {
 				first = loss

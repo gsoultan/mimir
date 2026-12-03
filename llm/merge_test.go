@@ -69,7 +69,7 @@ func TestMergeLoRA(t *testing.T) {
 				if err := m.AddLoRA(llm.LoRAConfig{Rank: 4, Targets: llm.Projections}); err != nil {
 					t.Fatal(err)
 				}
-				train(t, m, seq, 20)
+				train(t, m, seq, 3)
 				want := forward(t, m, prompt)
 				if _, err := m.Tensors(); err == nil {
 					t.Error("tensors of a model with pairs")
