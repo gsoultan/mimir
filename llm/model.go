@@ -536,8 +536,27 @@ func (m *Model) Logits(ctx context.Context, tokens []int32, caches []*nn.KVCache
 			return logits, err
 		}
 	}
-	s := len(tokens)
-	x := m.embed(tensor.FromSlice(tokens, 1, s)) // [1, S, embed]
+	return m.logits(ctx, m.embed(tensor.FromSlice(tokens, 1, len(tokens))), caches, all)
+}
+
+// LogitsEmbeds is Logits of embeddings, [1, S, Embed], in place of the
+// embeddings of tokens (see EmbedTokens): a vision-language model's of an
+// image and a question, which the caches then hold for the answer's
+// tokens.
+func (m *Model) LogitsEmbeds(ctx context.Context, x *tensor.Tensor, caches []*nn.KVCache, all bool) (*tensor.Tensor, error) {
+	if err := x.Err(); err != nil {
+		return nil, err
+	}
+	if s := x.Shape(); len(s) != 3 || s[0] != 1 || s[1] == 0 || s[2] != m.Config.Embed || len(caches) != len(m.Blocks) {
+		return nil, fmt.Errorf("llm: embeddings of shape %v with %d caches, want [1, S, %d] with %d: %w", s, len(caches), m.Config.Embed, len(m.Blocks), tensor.ErrShape)
+	}
+	return m.logits(ctx, x.Cast(tensor.Float32), caches, all)
+}
+
+// logits is Logits of the embeddings x, [1, S, Embed].
+func (m *Model) logits(ctx context.Context, x *tensor.Tensor, caches []*nn.KVCache, all bool) (*tensor.Tensor, error) {
+	c := m.Config
+	s := x.Shape()[1]
 	for i, b := range m.Blocks {
 		past := caches[i].Len()
 		q, k, v := b.project(b.AttnNorm.Forward(x), c)

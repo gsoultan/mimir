@@ -740,6 +740,25 @@ words, err := c.EmbedTexts(ctx, []string{"a dog on a beach"})
 score := clip.Similarity(photos[0], words[0])
 ```
 
+Package `vision/vlm` builds a small vision-language model on CLIP, as
+LLaVA does: CLIP's patch features, through a small projector, become
+embeddings a language model of `llm` reads before a question, and it
+writes the answer. It answers questions about a photo, and reads the
+fields of a scanned document, such as an invoice's number and total, by
+asking for each. A page can be cut into tiles, each seen at CLIP's full
+size, for print that one view blurs. `Train` teaches the projector, and
+LoRA pairs on the language model, from examples:
+
+```go
+m, err := vlm.New(c, lm, tokenizer, vlm.Config{Skip: 1, Tiles: 2, EOS: eos}, seed)
+examples := vlm.FieldExamples(page, map[string]string{"invoice number": "INV-0042", "total": "1.250.000"})
+loss, err := m.Train(ctx, examples, vlm.TrainOptions{LoRA: &llm.LoRAConfig{Rank: 8}})
+fields, err := m.Fields(ctx, scan, []string{"invoice number", "total"})
+```
+
+It is small and learns from the examples it is given: it reads the
+layouts it was taught, not any invoice out of the box.
+
 Package `automl` picks the best model for a table: it scores boosted
 trees, random forests, linear models, support vector machines, nearest
 neighbours and naive Bayes with a range of settings by cross-validation,
@@ -1002,6 +1021,7 @@ neighbors/           k nearest neighbours
 bayes/               naive Bayes
 vision/              ResNet, MobileNetV2, ViT, a CenterNet detector, U-Net and box scores
 vision/clip/         CLIP: photos and words in one space
+vision/vlm/          a vision-language model on CLIP: questions about images, fields of invoices
 text/                WordPiece tokenizer and BERT
 audio/               WAV files, spectrograms, mel features and a sound classifier
 audio/whisper/       Whisper speech to text

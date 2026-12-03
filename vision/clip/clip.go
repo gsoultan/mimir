@@ -177,12 +177,17 @@ func (e *encoder) act(x *tensor.Tensor) *tensor.Tensor {
 // forward runs x, [N, S, Embed], through the layers, with the attention
 // options opts.
 func (e *encoder) forward(ctx context.Context, x *tensor.Tensor, opts ...tensor.AttentionOption) (*tensor.Tensor, error) {
+	return e.forwardN(ctx, x, len(e.layers), opts...)
+}
+
+// forwardN runs x through the first n layers.
+func (e *encoder) forwardN(ctx context.Context, x *tensor.Tensor, n int, opts ...tensor.AttentionOption) (*tensor.Tensor, error) {
 	heads := e.tower.Heads
 	split := func(y *tensor.Tensor) *tensor.Tensor {
 		s := y.Shape()
 		return y.Reshape(s[0], s[1], heads, s[2]/heads).Transpose(1, 2)
 	}
-	for _, l := range e.layers {
+	for _, l := range e.layers[:n] {
 		h := l.Norm1.Forward(x)
 		a := tensor.ScaledDotProductAttention(split(l.Q.Forward(h)), split(l.K.Forward(h)), split(l.V.Forward(h)), opts...)
 		s := a.Shape()
@@ -321,9 +326,10 @@ func (m *Model) Tokenizer() *Tokenizer { return m.tok }
 // 100.
 func (m *Model) Scale() float64 { return m.scale }
 
-// EmbedPixels returns the unit-length embeddings, [N][Projection], of
-// prepared images, [N, 3, ImageSize, ImageSize] (see Prepare).
-func (m *Model) EmbedPixels(ctx context.Context, pixels *tensor.Tensor) ([][]float32, error) {
+// visionInput returns the input of the image encoder's first layer for
+// prepared images, [N, 1+patches, Embed]: the class position, then the
+// patches row by row.
+func (m *Model) visionInput(pixels *tensor.Tensor) (*tensor.Tensor, error) {
 	c := m.Config
 	s := c.ImageSize
 	if pixels.Rank() != 4 || !slices.Equal(pixels.Shape()[1:], []int{3, s, s}) {
@@ -334,12 +340,46 @@ func (m *Model) EmbedPixels(ctx context.Context, pixels *tensor.Tensor) ([][]flo
 	x := pixels.To(dev).Conv2d(m.patch, nil, tensor.ConvOptions{Stride: c.PatchSize}) // [N, E, g, g]
 	x = x.Reshape(n, e, grid*grid).Transpose(1, 2)                                    // [N, g², E]
 	x = tensor.Cat(1, m.class.Reshape(1, 1, e).Expand(n, 1, e), x).Add(m.imagePos)
-	x, err := m.vision.forward(ctx, m.preNorm.Forward(x))
+	return m.preNorm.Forward(x), nil
+}
+
+// EmbedPixels returns the unit-length embeddings, [N][Projection], of
+// prepared images, [N, 3, ImageSize, ImageSize] (see Prepare).
+func (m *Model) EmbedPixels(ctx context.Context, pixels *tensor.Tensor) ([][]float32, error) {
+	c := m.Config
+	x, err := m.visionInput(pixels)
 	if err != nil {
 		return nil, err
 	}
+	if x, err = m.vision.forward(ctx, x); err != nil {
+		return nil, err
+	}
+	n, e := x.Shape()[0], c.Vision.Embed
 	first := x.Shrink([][2]int{{0, n}, {0, 1}, {0, e}}).Reshape(n, e)
 	return unit(ctx, m.imageProj.Forward(m.postNorm.Forward(first)), n, c.Projection)
+}
+
+// PatchFeatures returns the features of every patch of prepared images,
+// [N, patches, Vision.Embed], row by row, as the image encoder's layer
+// skip layers before its last outputs them, without the class position:
+// what a vision-language model reads to see an image's parts, LLaVA from
+// the layer before the last (skip 1). They are computed, and record no
+// gradients.
+func (m *Model) PatchFeatures(ctx context.Context, pixels *tensor.Tensor, skip int) (*tensor.Tensor, error) {
+	c := m.Config
+	if skip < 0 || skip >= c.Vision.Layers {
+		return nil, fmt.Errorf("clip: features %d layers before the last of %d: %w", skip, c.Vision.Layers, tensor.ErrShape)
+	}
+	x, err := m.visionInput(pixels)
+	if err != nil {
+		return nil, err
+	}
+	if x, err = m.vision.forwardN(ctx, x, c.Vision.Layers-skip); err != nil {
+		return nil, err
+	}
+	n, p, e := x.Shape()[0], x.Shape()[1], c.Vision.Embed
+	x = x.Shrink([][2]int{{0, n}, {1, p}, {0, e}})
+	return x, x.Realize(ctx)
 }
 
 // EmbedImages prepares images and returns their unit-length embeddings.

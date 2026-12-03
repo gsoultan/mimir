@@ -43,14 +43,39 @@ func (m *Model) checkTokens(seqs ...[]int32) error {
 // alone. It records the gradients of the model's trainable parameters,
 // the pairs of AddLoRA; nn.Inference(m).Hidden doesn't.
 func (m *Model) Hidden(tokens *tensor.Tensor) *tensor.Tensor {
-	c := m.Config
 	if tokens.Err() != nil {
 		return tokens
 	}
 	if s := tokens.Shape(); len(s) != 2 || tokens.DType() != tensor.Int32 {
 		return tensor.Failed(fmt.Errorf("llm: tokens of %s %v, want Int32 [B, S]: %w", tokens.DType(), s, tensor.ErrShape))
 	}
-	x := m.embed(tokens) // [B, S, embed]
+	return m.HiddenEmbeds(m.embed(tokens))
+}
+
+// EmbedTokens returns the embeddings of tokens, Int32 [B, S], as the
+// first block reads them, [B, S, Embed]: what HiddenEmbeds and
+// LogitsEmbeds take, joined with embeddings from elsewhere, such as a
+// vision-language model's of an image.
+func (m *Model) EmbedTokens(tokens *tensor.Tensor) *tensor.Tensor {
+	if err := tokens.Err(); err != nil {
+		return tokens
+	}
+	if s := tokens.Shape(); len(s) != 2 || tokens.DType() != tensor.Int32 {
+		return tensor.Failed(fmt.Errorf("llm: tokens of %s %v, want Int32 [B, S]: %w", tokens.DType(), s, tensor.ErrShape))
+	}
+	return m.embed(tokens)
+}
+
+// HiddenEmbeds is Hidden of embeddings, [B, S, Embed], in place of the
+// embeddings of tokens.
+func (m *Model) HiddenEmbeds(x *tensor.Tensor) *tensor.Tensor {
+	c := m.Config
+	if err := x.Err(); err != nil {
+		return x
+	}
+	if s := x.Shape(); len(s) != 3 || s[2] != c.Embed {
+		return tensor.Failed(fmt.Errorf("llm: embeddings of shape %v, want [B, S, %d]: %w", s, c.Embed, tensor.ErrShape))
+	}
 	for i, blk := range m.Blocks {
 		f := func(in ...*tensor.Tensor) *tensor.Tensor {
 			x := in[0].Cast(tensor.Float32)
@@ -215,6 +240,10 @@ func (m *Model) Score(ctx context.Context, seqs [][]int32, learn [][]bool) (loss
 func (m *Model) Forward(tokens *tensor.Tensor) *tensor.Tensor {
 	return m.head(m.Hidden(tokens))
 }
+
+// Head returns the logits, [..., Vocab], of outputs of Hidden or
+// HiddenEmbeds, [..., Embed].
+func (m *Model) Head(h *tensor.Tensor) *tensor.Tensor { return m.head(h) }
 
 // Embedding returns an embedding of the text tokens: the mean of the outputs
 // of the last block over its positions, scaled to length 1, which
