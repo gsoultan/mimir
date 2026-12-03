@@ -619,7 +619,7 @@ nb, err := bayes.Multinomial(ctx, wordCounts)
 
 ## Groups, outliers, forecasts and recommendations
 
-Five more packages learn from tables without a model of answers per row:
+Six more packages learn from tables without a model of answers per row:
 
 - `cluster` groups rows by `KMeans` (k-means++ starts), `GaussianMixture`
   (diagonal covariances, by EM), `DBSCAN` (any shape, with noise) and
@@ -639,6 +639,18 @@ Five more packages learn from tables without a model of answers per row:
   forecasts demand that is 0 at many steps, such as spare parts, by
   Croston's method with the Syntetos-Boylan correction or by
   Teunter-Syntetos-Babai, which lets an item that stopped selling fade.
+  Columns known ahead, such as promotions or `forecast.Events` (days
+  around `Lebaran`, `Harbolnas` or any dated event), go in with `Inputs`
+  and `ForecastWith`, and `forecast.Hierarchy` sums stores into regions and
+  a total and reconciles their forecasts so they add up (bottom-up, OLS,
+  structural WLS or MinT).
+- `survival` predicts how long until something happens, such as a
+  customer leaving or a machine failing, from rows where it happened and
+  rows where it has not yet (censored): `survival.Cox` fits proportional
+  hazards regression with Efron's ties, hazard ratios and p-values,
+  `survival.Forest` grows a random survival forest split by the log-rank
+  test, `survival.KaplanMeier` draws a group's curve with its confidence
+  band, and `survival.Concordance` scores any model's risks by Harrell's C.
 - `rules.Mine` finds what goes together in baskets of items, as
   association rules with support, confidence and lift, by Apriori.
 - `recommend` factorizes who did what with which item by alternating
@@ -937,7 +949,8 @@ read.
 | Tables (`tabular`, `tree`, `linear`) | `DecisionTree`, `RandomForest`, `GradientBoosting` (squared error, logistic, softmax, Poisson, Tweedie, quantile; category columns, monotone rules, early stopping, row and column sampling, feature importance); linear `Regression` (L1, L2), `Logistic`; `Split`, `CrossValidate` |
 | Kernels, neighbours, naive Bayes (`svm`, `neighbors`, `bayes`) | `svm.Fit` (C-SVC and ε-SVR; linear, RBF, polynomial, sigmoid kernels; Platt probabilities), `neighbors.Fit` (uniform or by distance; Euclidean, Manhattan, cosine), `bayes.Gaussian`, `Multinomial`, `Bernoulli` |
 | Unsupervised (`cluster`, `decompose`, `tree`, `rules`) | `KMeans`, `GaussianMixture`, `DBSCAN`, `Agglomerative`, `Silhouette`, `LocalOutlier`; `PCA`; `IsolationForest`; `rules.Mine` |
-| Series and items (`forecast`, `recommend`) | `forecast.Fit` with lags, seasons and gaps, `Forecast`, `forecast.Smooth` (Holt-Winters), `forecast.Croston` (intermittent demand); `recommend.Fit` (implicit or `Ratings`), `Recommend`, `Similar`, `HitRate` |
+| Series and items (`forecast`, `recommend`) | `forecast.Fit` with lags, seasons, gaps and `Inputs`, `Forecast`, `ForecastWith`, `forecast.Events` (`Lebaran`, `Harbolnas`, `Annual`), `forecast.Hierarchy` (`Sum`, `Reconcile`: bottom-up, OLS, WLS, MinT), `forecast.Smooth` (Holt-Winters), `forecast.Croston` (intermittent demand); `recommend.Fit` (implicit or `Ratings`), `Recommend`, `Similar`, `HitRate` |
+| Time until an event (`survival`) | `Cox` (Efron ties, hazard ratios, standard errors), `Forest` (random survival forest, out-of-bag C), `KaplanMeier`, `Concordance`, `Median`, `SurvivalAt` |
 | Model search (`automl`) | `Search` over boosted trees, forests, linear models, SVMs, neighbours and naive Bayes, with trials, folds, time budgets and families; `Stack` blends the best |
 | Scores (`metrics`) | `ClassAccuracy`, `Precision`, `Recall`, `F1`, `PerClass`, `ROCAUC`, `LogLoss`, `Confusion`, `MAE`, `RMSE`, `R2` |
 
@@ -964,7 +977,8 @@ tree/                decision trees, random forests and gradient-boosted trees
 linear/              linear and logistic regression
 cluster/             k-means, Gaussian mixtures, DBSCAN, Ward's hierarchy and silhouettes
 decompose/           principal component analysis
-forecast/            forecasts of many series with one boosted-tree model, Holt-Winters smoothing
+forecast/            forecasts of many series with one boosted-tree model, holidays, hierarchies, Holt-Winters smoothing
+survival/            time until an event: Cox regression, random survival forests, Kaplan-Meier
 rules/               association rules of baskets by Apriori
 recommend/           recommendations by matrix factorization
 automl/              picks and tunes the best model for a table
