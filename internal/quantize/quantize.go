@@ -12,7 +12,6 @@
 // distributed under the License is distributed on an "AS IS" BASIS,
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-
 // Package quantize encodes float32 values in the block-quantized types
 // mimir computes with, as ggml's reference quantizers do: Q8_0 as
 // quantize_row_q8_0_ref, Q4_K as quantize_row_q4_K_ref, with its search
