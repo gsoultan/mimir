@@ -506,6 +506,27 @@ pairs stay in float32. On a Llama-shaped model of 12 blocks, a step over
 two sequences of 256 tokens took 213 MiB keeping the activations, 83 MiB
 recomputing them, and 56 MiB with the weights in bfloat16 as well.
 
+To ship a fine-tune as one model rather than a base and an adapter,
+`MergeLoRA` folds the pairs into the weights they adapt, each keeping
+its type, and `Quantize(tensor.Q4_K)` stores float weights in 4 bits
+(embeddings and the output projection in 8). `Tensors` and
+`mim.Model.WriteWith` then write the model over the file it came from,
+keeping its metadata, and its graph when every weight kept its type:
+
+```go
+err = m.MergeLoRA(ctx)
+err = m.Quantize(ctx, tensor.Q4_K)
+ts, err := m.Tensors()
+err = f.WriteWith(ctx, out, ts)
+```
+
+Other models shrink with `nn.Quantize(ctx, model, tensor.Q8_0)`, which
+stores the weights of linear, embedding and convolution layers in 8
+bits, about a quarter of float32's memory and file size. A picture model
+of two convolutions and two linear layers answered within 0.4% of its
+float32 answers from a file a third the size. To read such a file, build
+the model, quantize it the same way and `Load` it.
+
 `Embedding` turns a text into the mean of the last block's outputs,
 scaled to length 1, for search.
 
