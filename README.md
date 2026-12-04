@@ -723,6 +723,22 @@ words, err := c.EmbedTexts(ctx, []string{"a dog on a beach"})
 score := clip.Similarity(photos[0], words[0])
 ```
 
+Package `text/embed` runs the small encoders made for search, from the
+same kind of converted checkpoint: embedding models (BGE, E5 and
+multilingual E5, GTE, MiniLM, Nomic Embed), which turn a text into a
+unit-length vector, and re-rankers (the MS MARCO cross-encoders, BGE
+Reranker), which read a question and a passage together and score how
+well the passage answers it. BERT, XLM-RoBERTa and Nomic BERT are known,
+with WordPiece and SentencePiece Unigram tokenizers, and each model's
+own query and document prompts.
+
+```go
+e, err := embed.Load(f, md, tensor.DefaultDevice())
+q, err := e.EmbedQueries(ctx, []string{"how long does delivery take?"})
+docs, err := e.EmbedDocuments(ctx, passages)
+scores, err := reranker.Rank(ctx, "how long does delivery take?", passages)
+```
+
 Package `automl` picks the best model for a table: it scores boosted
 trees, random forests, linear models, support vector machines, nearest
 neighbours and naive Bayes with a range of settings by cross-validation,
@@ -932,6 +948,7 @@ read.
 | Devices | `CPUs`, `GPUs`, `NewGroup` with `AllReduce`, `Broadcast`, `AllGather`, `ReduceScatter`, `ReduceGrads`, `BroadcastParams` (CPU devices, or CUDA GPUs over NCCL) |
 | Sharding | `NewMesh`, `P`, `PartitionSpec` (`WithSections`), `Shard`, `WithSharding`, `Sharding`, `Param.Shard`, `Mesh.Traffic` |
 | Layers (`nn`) | `Linear`, `Conv1d`, `Conv2d`, `Conv3d`, `ConvTranspose1d`, `ConvTranspose2d`, `DepthwiseConv2d`, `BatchNorm1d`, `BatchNorm2d`, `LayerNorm`, `GroupNorm`, `RMSNorm`, `Embedding`, `Dropout`, `Sequential`, `Checkpoint`, activations, pooling, `GlobalAvgPool`, `Upsample`, `Flatten`, `Cast` |
+| Search (`text/embed`) | `embed.Load`, `IsEncoder`, `EmbedQueries`, `EmbedDocuments`, `Embed`, `Rank`, `Sigmoid` |
 | Pictures and words (`vision/clip`) | `clip.Load`, `EmbedImages`, `EmbedTexts`, `Prepare`, `Similarity`, `Scores` |
 | Pictures (`vision`) | `ResNet18`, `ResNet34`, `ResNet50`, `NewMobileNetV2`, `NewViT` (`ViTB16`, `ViTTiny`); `Features`, `SetHead`, `HeadParameters`; `NewDetector` (CenterNet, on `ResNet.Backbone` or `TinyBackbone`), `NewUNet`; `IoU`, `NMS`, `BoxIoU`, `GIoULoss`, `AveragePrecision`, `MeanIoU` |
 | Sound (`audio`) | `ReadWAV`, `WriteWAV`, `Clip.Resample`, `Spectrogram`, `Filterbank`, `MelSpectrogram`, `MFCC`, `NewClassifier`; speech to text with `whisper.Load`, `Transcribe`, `LogMel`, `Encode` |
@@ -988,6 +1005,7 @@ bayes/               naive Bayes
 vision/              ResNet, MobileNetV2, ViT, a CenterNet detector, U-Net and box scores
 vision/clip/         CLIP: photos and words in one space
 text/                WordPiece tokenizer and BERT
+text/embed/          embedding models and re-rankers for search (BGE, E5, Nomic)
 audio/               WAV files, spectrograms, mel features and a sound classifier
 audio/whisper/       Whisper speech to text
 rl/                  PPO and DQN agents and environments
