@@ -186,6 +186,39 @@ jobs:
         env:
           MIMIR_GOLDEN_DIR: ${{ runner.temp }}/golden
 
+  llm-parity:
+    name: language model parity (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The tiny models against the float64 oracle, and the same logits to
+      # the bit on every run, with and without SIMD.
+      - name: on the CPU
+        run: |
+          for simd in '' simd; do
+            GOEXPERIMENT=$simd go test -count=1 -v -run 'MatchesOracle|QuantizedNearOracle|Repeatable|MatchesGraph' ./llm | tee -a "$RUNNER_TEMP/parity.txt"
+          done
+      - name: on the GPU
+        if: runner.os == 'macOS'
+        run: |
+          if go run ./tools/devices | grep -q metal; then
+            MIMIR_DEVICE=gpu go test -count=1 -v -run 'MatchesOracle|QuantizedNearOracle|Repeatable' ./llm | tee -a "$RUNNER_TEMP/parity.txt"
+          else
+            echo "::warning::this runner has no Metal device"
+          fi
+      - name: summary
+        if: always()
+        run: |
+          { echo '### Language model parity'; echo '```'; grep -E 'off by|^(ok|FAIL|---)' "$RUNNER_TEMP/parity.txt" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   vuln:
     runs-on: ubuntu-latest
     steps:
