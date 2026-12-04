@@ -6,6 +6,6 @@ toolchain go1.27.4
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/gsoultan/mimir-model v0.3.0
+	github.com/gsoultan/mimir-model v0.5.1
 	github.com/klauspost/compress v1.20.3
 )
