@@ -60,6 +60,8 @@ type Conv2d struct {
 	Weight  *tensor.Param // [out, in/groups, k, k]
 	Bias    *tensor.Param // [out], or nil
 	Options tensor.ConvOptions
+	// kernel is the weight's shape when Quantize stores it as rows.
+	kernel []int
 }
 
 // NewConv2d returns a convolution from in to out channels with a k×k
@@ -83,7 +85,7 @@ func (c *Conv2d) Forward(x *tensor.Tensor) *tensor.Tensor {
 	if c.Bias != nil {
 		b = c.Bias.Value()
 	}
-	return x.Conv2d(c.Weight.Value(), b, c.Options)
+	return x.Conv2d(convWeight(c.Weight, c.kernel), b, c.Options)
 }
 
 // Embedding looks up rows of a table by Int32 index, like

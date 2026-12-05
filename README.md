@@ -498,6 +498,35 @@ for _, b := range batches {
 err = m.WriteAdapter(ctx, w, baseSHA256, "my fine-tune")
 ```
 
+To fit a larger model or longer examples on the same GPU, keep the
+base's float weights in bfloat16 with `SetPrecision(tensor.BFloat16)` and
+set `Recompute`, which recomputes each block's activations in the
+backward pass instead of keeping them all from the forward pass. The
+pairs stay in float32. On a Llama-shaped model of 12 blocks, a step over
+two sequences of 256 tokens took 213 MiB keeping the activations, 83 MiB
+recomputing them, and 56 MiB with the weights in bfloat16 as well.
+
+To ship a fine-tune as one model rather than a base and an adapter,
+`MergeLoRA` folds the pairs into the weights they adapt, each keeping
+its type, and `Quantize(tensor.Q4_K)` stores float weights in 4 bits
+(embeddings and the output projection in 8). `Tensors` and
+`mim.Model.WriteWith` then write the model over the file it came from,
+keeping its metadata, and its graph when every weight kept its type:
+
+```go
+err = m.MergeLoRA(ctx)
+err = m.Quantize(ctx, tensor.Q4_K)
+ts, err := m.Tensors()
+err = f.WriteWith(ctx, out, ts)
+```
+
+Other models shrink with `nn.Quantize(ctx, model, tensor.Q8_0)`, which
+stores the weights of linear, embedding and convolution layers in 8
+bits, about a quarter of float32's memory and file size. A picture model
+of two convolutions and two linear layers answered within 0.4% of its
+float32 answers from a file a third the size. To read such a file, build
+the model, quantize it the same way and `Load` it.
+
 `Embedding` turns a text into the mean of the last block's outputs,
 scaled to length 1, for search.
 
@@ -722,6 +751,25 @@ photos, err := c.EmbedImages(ctx, imgs)
 words, err := c.EmbedTexts(ctx, []string{"a dog on a beach"})
 score := clip.Similarity(photos[0], words[0])
 ```
+
+Package `vision/vlm` builds a small vision-language model on CLIP, as
+LLaVA does: CLIP's patch features, through a small projector, become
+embeddings a language model of `llm` reads before a question, and it
+writes the answer. It answers questions about a photo, and reads the
+fields of a scanned document, such as an invoice's number and total, by
+asking for each. A page can be cut into tiles, each seen at CLIP's full
+size, for print that one view blurs. `Train` teaches the projector, and
+LoRA pairs on the language model, from examples:
+
+```go
+m, err := vlm.New(c, lm, tokenizer, vlm.Config{Skip: 1, Tiles: 2, EOS: eos}, seed)
+examples := vlm.FieldExamples(page, map[string]string{"invoice number": "INV-0042", "total": "1.250.000"})
+loss, err := m.Train(ctx, examples, vlm.TrainOptions{LoRA: &llm.LoRAConfig{Rank: 8}})
+fields, err := m.Fields(ctx, scan, []string{"invoice number", "total"})
+```
+
+It is small and learns from the examples it is given: it reads the
+layouts it was taught, not any invoice out of the box.
 
 Package `text/embed` runs the small encoders made for search, from the
 same kind of converted checkpoint: embedding models (BGE, E5 and
@@ -1004,6 +1052,7 @@ neighbors/           k nearest neighbours
 bayes/               naive Bayes
 vision/              ResNet, MobileNetV2, ViT, a CenterNet detector, U-Net and box scores
 vision/clip/         CLIP: photos and words in one space
+vision/vlm/          a vision-language model on CLIP: questions about images, fields of invoices
 text/                WordPiece tokenizer and BERT
 text/embed/          embedding models and re-rankers for search (BGE, E5, Nomic)
 audio/               WAV files, spectrograms, mel features and a sound classifier

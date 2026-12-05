@@ -28,6 +28,8 @@ type Conv1d struct {
 	Weight  *tensor.Param // [out, in/groups, k]
 	Bias    *tensor.Param // [out], or nil
 	Options tensor.ConvOptions
+	// kernel is the weight's shape when Quantize stores it as rows.
+	kernel []int
 }
 
 // NewConv1d returns a convolution from in to out channels with a kernel
@@ -63,7 +65,7 @@ func value(p *tensor.Param) *tensor.Tensor {
 
 // Forward maps [N, in, L] to [N, out, L'].
 func (c *Conv1d) Forward(x *tensor.Tensor) *tensor.Tensor {
-	return x.Conv1d(c.Weight.Value(), value(c.Bias), c.Options)
+	return x.Conv1d(convWeight(c.Weight, c.kernel), value(c.Bias), c.Options)
 }
 
 // Conv3d is a 3-D convolution over [N, C, D, H, W] inputs, like
@@ -73,6 +75,8 @@ type Conv3d struct {
 	Weight  *tensor.Param // [out, in/groups, k, k, k]
 	Bias    *tensor.Param // [out], or nil
 	Options tensor.ConvOptions
+	// kernel is the weight's shape when Quantize stores it as rows.
+	kernel []int
 }
 
 // NewConv3d returns a convolution from in to out channels with a k×k×k
@@ -85,7 +89,7 @@ func NewConv3d(in, out, k int, opts ...Option) *Conv3d {
 
 // Forward maps [N, in, D, H, W] to [N, out, D', H', W'].
 func (c *Conv3d) Forward(x *tensor.Tensor) *tensor.Tensor {
-	return x.Conv3d(c.Weight.Value(), value(c.Bias), c.Options)
+	return x.Conv3d(convWeight(c.Weight, c.kernel), value(c.Bias), c.Options)
 }
 
 // NewDepthwiseConv2d returns a convolution that filters each of c
