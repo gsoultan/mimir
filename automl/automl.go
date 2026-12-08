@@ -141,7 +141,11 @@ func (c Candidate) String() string {
 // Trial is a candidate and how it scored.
 type Trial struct {
 	Candidate
-	Score  float64 // log loss or RMSE on held-out rows; lower is better
+	Score float64 // log loss or RMSE on held-out rows; lower is better
+	// Plain is the same rows scored in words people read: the share of
+	// rows whose most likely class is right for Classification, R² for
+	// Regression. Higher is better.
+	Plain  float64
 	Millis int64
 	Err    error // why it couldn't be fit, if it couldn't
 
@@ -208,14 +212,14 @@ func Search(ctx context.Context, d tabular.Data, task tabular.Task, opts ...Opti
 		}
 		t0 := time.Now()
 		tr := Trial{Candidate: cand}
-		s, p, err := evaluate(ctx, d, c, fitter(cand, task, c), score)
+		s, plain, p, err := evaluate(ctx, d, c, fitter(cand, task, c), score, plainScore(task))
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			tr.Err, tr.Score = err, math.Inf(1)
 		} else {
-			tr.Score = s
+			tr.Score, tr.Plain = s, plain
 			if c.stack > 1 {
 				tr.oof = p
 			}
@@ -276,6 +280,12 @@ func stack(ctx context.Context, d tabular.Data, task tabular.Task, c *config, r 
 		y = held.Y
 	}
 	weights, s := blend(ps, y, score)
+	mixed := make([]float32, len(ps[0]))
+	for k, p := range ps {
+		for j, v := range p {
+			mixed[j] += float32(weights[k]) * v
+		}
+	}
 	if !(s < r.Winner.Score*(1-StackMargin)) {
 		return nil
 	}
@@ -299,7 +309,7 @@ func stack(ctx context.Context, d tabular.Data, task tabular.Task, c *config, r 
 		return nil
 	}
 	r.Best = b
-	r.Winner = Trial{Candidate: Candidate{Family: Stacked, Settings: map[string]float64{}}, Score: s}
+	r.Winner = Trial{Candidate: Candidate{Family: Stacked, Settings: map[string]float64{}}, Score: s, Plain: plainScore(task)(mixed, y)}
 	return nil
 }
 
@@ -307,41 +317,52 @@ func stack(ctx context.Context, d tabular.Data, task tabular.Task, c *config, r 
 // each is scored on a fifth held out.
 const holdoutRows = 20_000
 
-// evaluate scores fit on d: the mean over folds, or on a held-out fifth
-// of a large table.
-func evaluate(ctx context.Context, d tabular.Data, c *config, fit tabular.Fit, score tabular.Score) (float64, []float32, error) {
+// plainScore is how Trial.Plain scores a task's answers.
+func plainScore(task tabular.Task) tabular.Score {
+	if task == tabular.Regression {
+		return metrics.R2
+	}
+	return metrics.ClassAccuracy
+}
+
+// evaluate scores fit on d with score and plain: the mean over folds, or
+// on a held-out fifth of a large table.
+func evaluate(ctx context.Context, d tabular.Data, c *config, fit tabular.Fit, score, plain tabular.Score) (float64, float64, []float32, error) {
 	if d.Rows() > holdoutRows {
 		train, held := d.Split(0.2, c.seed)
 		m, err := fit(ctx, train)
 		if err != nil {
-			return 0, nil, err
+			return 0, 0, nil, err
 		}
 		p := m.Predict(held.X)
-		return score(p, held.Y), p, nil
+		return score(p, held.Y), plain(p, held.Y), p, nil
 	}
 	// Folds as tabular.CrossValidate makes them, keeping each row's
 	// answer from the fold that held it out.
 	n, k := d.Rows(), min(c.folds, d.Rows())
 	if k < 2 {
-		return 0, nil, fmt.Errorf("automl: %d folds of %d rows: %w", k, n, tensor.ErrShape)
+		return 0, 0, nil, fmt.Errorf("automl: %d folds of %d rows: %w", k, n, tensor.ErrShape)
 	}
 	perm := rand.New(rand.NewPCG(c.seed, 0x6376)).Perm(n)
 	var all []float32
-	var s float64
+	var s, pl float64
 	for f := range k {
 		lo, hi := f*n/k, (f+1)*n/k
 		rest := append(append([]int(nil), perm[:lo]...), perm[hi:]...)
 		m, err := fit(ctx, d.Take(rest))
 		if err != nil {
-			return 0, nil, fmt.Errorf("automl: fold %d: %w", f, err)
+			return 0, 0, nil, fmt.Errorf("automl: fold %d: %w", f, err)
 		}
 		held := d.Take(perm[lo:hi])
 		p := m.Predict(held.X)
 		v := score(p, held.Y)
 		if math.IsNaN(v) {
-			return 0, nil, errors.New("automl: a fold scored NaN")
+			return 0, 0, nil, errors.New("automl: a fold scored NaN")
 		}
 		s += v
+		if v := plain(p, held.Y); !math.IsNaN(v) {
+			pl += v
+		}
 		if c.stack > 1 && hi > lo {
 			out := len(p) / (hi - lo)
 			if all == nil {
@@ -352,7 +373,7 @@ func evaluate(ctx context.Context, d tabular.Data, c *config, fit tabular.Fit, s
 			}
 		}
 	}
-	return s / float64(k), all, nil
+	return s / float64(k), pl / float64(k), all, nil
 }
 
 // candidates returns the defaults of each family, then boosted trees

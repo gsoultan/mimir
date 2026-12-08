@@ -67,6 +67,16 @@ func TestSearchPicksWhatFits(t *testing.T) {
 	if r.Winner.Family == "linear" {
 		t.Errorf("a line won the signs table: %v", r.Trials)
 	}
+	// The plain score is the share right: high for the winner, and no
+	// candidate's beyond 1.
+	if r.Winner.Plain < 0.85 || r.Winner.Plain > 1 {
+		t.Errorf("winner right on %v of held-out rows", r.Winner.Plain)
+	}
+	for _, tr := range r.Trials {
+		if tr.Plain < 0 || tr.Plain > 1 {
+			t.Errorf("%v: plain score %v", tr, tr.Plain)
+		}
+	}
 	if _, ok := r.Best.(*tree.Model); !ok {
 		t.Errorf("best is %T", r.Best)
 	}
@@ -106,6 +116,10 @@ func TestSearchRegressionAndLimits(t *testing.T) {
 	}
 	if r.Winner.Family != "forest" {
 		t.Errorf("a line beat a forest on a product: %v", r.Trials)
+	}
+	// R² for numbers: the forest explains most of a product.
+	if r.Winner.Plain < 0.5 || r.Winner.Plain > 1 {
+		t.Errorf("winner R² %v", r.Winner.Plain)
 	}
 	// A budget of nothing still scores one candidate. The table is large
 	// enough that one fit takes longer than a tick of the coarsest clock
