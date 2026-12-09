@@ -5,7 +5,7 @@
 #include "textflag.h"
 
 // func addRows4AVX2(hist *float64, bins *uint8, f int, feats *int, offs *int, m int, rows *int32, sums *float32, n int)
-// Requires: AVX
+// Requires: AVX, MMX+
 TEXT ·addRows4AVX2(SB), NOSPLIT, $0-72
 	MOVQ hist+0(FP), DI
 	MOVQ bins+8(FP), SI
@@ -18,21 +18,41 @@ TEXT ·addRows4AVX2(SB), NOSPLIT, $0-72
 	JL   addRows4AVX2_one
 
 addRows4AVX2_pair:
-	MOVLQSX   (R12), BX
-	MOVQ      BX, R11
-	SHLQ      $0x04, R11
-	ADDQ      R13, R11
-	VCVTPS2PD (R11), Y0
-	IMULQ     f+16(FP), BX
-	ADDQ      SI, BX
-	MOVLQSX   4(R12), DX
-	MOVQ      DX, R11
-	SHLQ      $0x04, R11
-	ADDQ      R13, R11
-	VCVTPS2PD (R11), Y4
-	IMULQ     f+16(FP), DX
-	ADDQ      SI, DX
-	XORQ      R8, R8
+	MOVLQSX    (R12), BX
+	MOVQ       BX, R11
+	SHLQ       $0x04, R11
+	ADDQ       R13, R11
+	VCVTPS2PD  (R11), Y0
+	IMULQ      f+16(FP), BX
+	ADDQ       SI, BX
+	MOVLQSX    4(R12), DX
+	MOVQ       DX, R11
+	SHLQ       $0x04, R11
+	ADDQ       R13, R11
+	VCVTPS2PD  (R11), Y4
+	IMULQ      f+16(FP), DX
+	ADDQ       SI, DX
+	CMPQ       CX, $0x12
+	JL         addRows4AVX2_pairGo
+	MOVLQSX    64(R12), AX
+	MOVQ       AX, R14
+	SHLQ       $0x04, R14
+	ADDQ       R13, R14
+	PREFETCHT0 (R14)
+	IMULQ      f+16(FP), AX
+	ADDQ       SI, AX
+	PREFETCHT0 (AX)
+	MOVLQSX    68(R12), AX
+	MOVQ       AX, R14
+	SHLQ       $0x04, R14
+	ADDQ       R13, R14
+	PREFETCHT0 (R14)
+	IMULQ      f+16(FP), AX
+	ADDQ       SI, AX
+	PREFETCHT0 (AX)
+
+addRows4AVX2_pairGo:
+	XORQ R8, R8
 
 addRows4AVX2_pairFeature:
 	MOVQ    (R9)(R8*8), R11
@@ -86,7 +106,7 @@ addRows4AVX2_done:
 	RET
 
 // func addRows8AVX2(hist *float64, bins *uint8, f int, feats *int, offs *int, m int, rows *int32, sums *float32, n int)
-// Requires: AVX
+// Requires: AVX, MMX+
 TEXT ·addRows8AVX2(SB), NOSPLIT, $0-72
 	MOVQ hist+0(FP), DI
 	MOVQ bins+8(FP), SI
@@ -99,23 +119,43 @@ TEXT ·addRows8AVX2(SB), NOSPLIT, $0-72
 	JL   addRows8AVX2_one
 
 addRows8AVX2_pair:
-	MOVLQSX   (R12), BX
-	MOVQ      BX, R11
-	SHLQ      $0x05, R11
-	ADDQ      R13, R11
-	VCVTPS2PD (R11), Y0
-	VCVTPS2PD 16(R11), Y1
-	IMULQ     f+16(FP), BX
-	ADDQ      SI, BX
-	MOVLQSX   4(R12), DX
-	MOVQ      DX, R11
-	SHLQ      $0x05, R11
-	ADDQ      R13, R11
-	VCVTPS2PD (R11), Y4
-	VCVTPS2PD 16(R11), Y5
-	IMULQ     f+16(FP), DX
-	ADDQ      SI, DX
-	XORQ      R8, R8
+	MOVLQSX    (R12), BX
+	MOVQ       BX, R11
+	SHLQ       $0x05, R11
+	ADDQ       R13, R11
+	VCVTPS2PD  (R11), Y0
+	VCVTPS2PD  16(R11), Y1
+	IMULQ      f+16(FP), BX
+	ADDQ       SI, BX
+	MOVLQSX    4(R12), DX
+	MOVQ       DX, R11
+	SHLQ       $0x05, R11
+	ADDQ       R13, R11
+	VCVTPS2PD  (R11), Y4
+	VCVTPS2PD  16(R11), Y5
+	IMULQ      f+16(FP), DX
+	ADDQ       SI, DX
+	CMPQ       CX, $0x12
+	JL         addRows8AVX2_pairGo
+	MOVLQSX    64(R12), AX
+	MOVQ       AX, R14
+	SHLQ       $0x05, R14
+	ADDQ       R13, R14
+	PREFETCHT0 (R14)
+	IMULQ      f+16(FP), AX
+	ADDQ       SI, AX
+	PREFETCHT0 (AX)
+	MOVLQSX    68(R12), AX
+	MOVQ       AX, R14
+	SHLQ       $0x05, R14
+	ADDQ       R13, R14
+	PREFETCHT0 (R14)
+	IMULQ      f+16(FP), AX
+	ADDQ       SI, AX
+	PREFETCHT0 (AX)
+
+addRows8AVX2_pairGo:
+	XORQ R8, R8
 
 addRows8AVX2_pairFeature:
 	MOVQ    (R9)(R8*8), R11
