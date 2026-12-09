@@ -610,8 +610,14 @@ func (c *call) scatter(data, idx, updates *tensor.Tensor, axis int) *tensor.Tens
 	return data.Scatter(axis, ix, updates.Reshape(upd...))
 }
 
+// MaxIterations bounds each while loop of a run, as the reference
+// interpreter's DefaultMaxIterations does, so that a broken or hostile file
+// whose condition never turns false fails with an error instead of hanging
+// the caller.
+var MaxIterations = 1 << 24
+
 // while runs the while op: the body runs on the loop-carried values for
-// as long as the condition holds.
+// as long as the condition holds, at most MaxIterations times.
 func (c *call) while() ([]*tensor.Tensor, error) {
 	cond, err := c.sub("cond")
 	if err != nil {
@@ -622,10 +628,16 @@ func (c *call) while() ([]*tensor.Tensor, error) {
 		return nil, err
 	}
 	v := slices.Clone(c.in)
-	for {
+	for i := 0; ; i++ {
+		if err := c.r.ctx.Err(); err != nil {
+			return nil, err
+		}
 		ok, err := c.truth(cond, v)
 		if err != nil || !ok {
 			return v, err
+		}
+		if i >= MaxIterations {
+			return nil, fmt.Errorf("%w: while loop ran past %d iterations", ErrFormat, MaxIterations)
 		}
 		if v, err = c.r.subgraph(body, v); err != nil {
 			return nil, err

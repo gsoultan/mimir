@@ -32,8 +32,8 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
-	"sync"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tensor"
 )
 
@@ -194,7 +194,7 @@ func solve(x, y []float32, lists [][]entry, k int, c *config, mean float32) {
 	}
 	n := len(lists)
 	workers := min(c.workers, max(n/64, 1))
-	var wg sync.WaitGroup
+	var wg par.Group
 	step := (n + workers - 1) / workers
 	for w := range workers {
 		wg.Go(func() {

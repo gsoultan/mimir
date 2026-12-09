@@ -34,6 +34,7 @@ import (
 
 	"github.com/gsoultan/mimir/backend"
 	"github.com/gsoultan/mimir/internal/graph"
+	"github.com/gsoultan/mimir/internal/par"
 )
 
 // mu guards the state of graphs, of the pools and of the cache: every
@@ -219,7 +220,7 @@ func realizeEach(ctx context.Context, bes []backend.Backend, targets, dsts [][]*
 		}
 	}
 	errs := make([]error, len(bes))
-	var wg sync.WaitGroup
+	var wg par.Group
 	for i, be := range bes {
 		if len(ts[i]) == 0 {
 			continue

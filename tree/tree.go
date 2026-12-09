@@ -34,8 +34,8 @@ import (
 	"fmt"
 	"math"
 	"runtime"
-	"sync"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tabular"
 )
 
@@ -133,6 +133,30 @@ func (t *Tree) leaf(row []float32) int32 {
 	return n
 }
 
+// predictBlock is how many rows Predict takes through each tree at a time.
+const predictBlock = 64
+
+// leafAmounts is leaf for a tree with no category splits.
+func (t *Tree) leafAmounts(row []float32) int32 {
+	n := int32(0)
+	for t.Feature[n] >= 0 {
+		v := row[t.Feature[n]]
+		switch {
+		case v != v:
+			if t.MissingLeft[n] {
+				n = t.Left[n]
+			} else {
+				n = t.Right[n]
+			}
+		case v <= t.Threshold[n]:
+			n = t.Left[n]
+		default:
+			n = t.Right[n]
+		}
+	}
+	return n
+}
+
 // Predict answers each row of x, which holds rows of m.Features numbers
 // one after another. For Classification it returns m.Classes
 // probabilities per row; for Regression, one value per row. It panics if
@@ -144,21 +168,43 @@ func (m *Model) Predict(x []float32) []float32 {
 	n := len(x) / m.Features
 	k := m.Outputs
 	raw := make([]float32, n*k)
+	f := m.Features
 	parallel(n, 0, 256, func(lo, hi int) {
 		var buf []float32
-		for i := lo; i < hi; i++ {
-			r := raw[i*k : i*k+k]
-			copy(r, m.Base)
-			row := x[i*m.Features : (i+1)*m.Features]
-			if len(m.Categories) > 0 {
-				buf = append(buf[:0], row...)
-				row = codes(buf, m.Categories)
+		if len(m.Categories) > 0 {
+			buf = make([]float32, predictBlock*f)
+		}
+		// Rows go a block at a time through one tree after another, so
+		// a tree's nodes stay in cache for the block. Each row still adds
+		// up its trees in order.
+		for b := lo; b < hi; b += predictBlock {
+			e := min(b+predictBlock, hi)
+			rows := x[b*f : e*f]
+			if buf != nil {
+				rows = buf[:len(rows)]
+				copy(rows, x[b*f:e*f])
+				for i := 0; i < len(rows); i += f {
+					codes(rows[i:i+f], m.Categories)
+				}
+			}
+			for i := b; i < e; i++ {
+				copy(raw[i*k:i*k+k], m.Base)
 			}
 			for t := range m.Trees {
 				tr := &m.Trees[t]
-				v := tr.Value[int(tr.leaf(row))*k:]
-				for j := range r {
-					r[j] += m.Scale * v[j]
+				for i := b; i < e; i++ {
+					row := rows[(i-b)*f : (i-b+1)*f]
+					var leaf int32
+					if tr.Cats == nil {
+						leaf = tr.leafAmounts(row)
+					} else {
+						leaf = tr.leaf(row)
+					}
+					v := tr.Value[int(leaf)*k : int(leaf)*k+k]
+					r := raw[i*k : i*k+k]
+					for j := range r {
+						r[j] += m.Scale * v[j]
+					}
 				}
 			}
 		}
@@ -236,7 +282,7 @@ func parallel(n, workers, grain int, f func(lo, hi int)) {
 		f(0, n)
 		return
 	}
-	var wg sync.WaitGroup
+	var wg par.Group
 	step := (n + workers - 1) / workers
 	for lo := 0; lo < n; lo += step {
 		wg.Go(func() { f(lo, min(lo+step, n)) })

@@ -19,10 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 
 	"github.com/gsoultan/mimir/backend"
 	"github.com/gsoultan/mimir/internal/graph"
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/internal/sched"
 )
 
@@ -680,7 +680,7 @@ func (p *plan) lowerAll(ns []*graph.Node) error {
 		return build(0)
 	}
 	errs := make([]error, len(p.m.devs))
-	var wg sync.WaitGroup
+	var wg par.Group
 	for r := range p.m.devs {
 		wg.Go(func() { errs[r] = build(r) })
 	}

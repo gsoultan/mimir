@@ -19,10 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 
 	"github.com/gsoultan/mimir/backend"
 	"github.com/gsoultan/mimir/internal/graph"
+	"github.com/gsoultan/mimir/internal/par"
 )
 
 // A caller that builds the same graph on a device over and over, as the
@@ -103,7 +103,7 @@ func ReplayEach(ctx context.Context, traces []*Trace, leaves, args [][]*graph.No
 	}
 	missed := slices.Repeat([]bool{true}, len(traces))
 	errs := make([]error, len(traces))
-	var wg sync.WaitGroup
+	var wg par.Group
 	for r, t := range traces {
 		if t == nil {
 			continue

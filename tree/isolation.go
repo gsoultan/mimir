@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
 )
@@ -63,7 +64,7 @@ func IsolationForest(ctx context.Context, x []float32, features int, opts ...Opt
 	if workers <= 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
-	var wg sync.WaitGroup
+	var wg par.Group
 	var mu sync.Mutex
 	next := make(chan int)
 	done := 0
@@ -85,11 +86,16 @@ func IsolationForest(ctx context.Context, x []float32, features int, opts ...Opt
 		})
 	}
 	var err error
+feed:
 	for t := range c.trees {
 		if err = ctx.Err(); err != nil {
 			break
 		}
-		next <- t
+		select {
+		case next <- t:
+		case <-wg.Failed():
+			break feed // Wait raises the panic
+		}
 	}
 	close(next)
 	wg.Wait()

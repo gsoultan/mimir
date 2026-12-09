@@ -23,6 +23,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
 )
@@ -124,7 +125,7 @@ func forest(ctx context.Context, d tabular.Data, task tabular.Task, c *config, o
 		inner, workers = workers, 1
 	}
 	next := make(chan int)
-	var wg sync.WaitGroup
+	var wg par.Group
 	var mu sync.Mutex
 	done := 0
 	for range min(workers, c.trees) {
@@ -152,11 +153,16 @@ func forest(ctx context.Context, d tabular.Data, task tabular.Task, c *config, o
 			}
 		})
 	}
+feed:
 	for t := range c.trees {
 		if err = ctx.Err(); err != nil {
 			break
 		}
-		next <- t
+		select {
+		case next <- t:
+		case <-wg.Failed():
+			break feed // Wait raises the panic
+		}
 	}
 	close(next)
 	wg.Wait()

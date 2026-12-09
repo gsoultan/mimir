@@ -81,7 +81,7 @@ func (b *builder) output(name string, v uint32) {
 	b.g.Subgraphs[0].Outputs = append(b.g.Subgraphs[0].Outputs, v)
 }
 
-func (b *builder) file(t *testing.T) []byte {
+func (b *builder) file(t testing.TB) []byte {
 	t.Helper()
 	if err := b.g.Validate(); err != nil {
 		t.Fatal(err)
@@ -458,6 +458,40 @@ func TestControlFlowMatchesTheReference(t *testing.T) {
 		})
 		b.output("y", outX)
 		compare(t, b, 0, map[string]gen{"n": {lo: 0, hi: 5}})
+	})
+	t.Run("endless while", func(t *testing.T) {
+		// The condition holds for ever: the run fails instead of hanging.
+		b := newBuilder()
+		x := b.input("x", f32, 3)
+		yes := b.op(0, mimfile.OpConst, boolean, nil, nil, aInt("value", 1))
+		b.g.Subgraphs = append(b.g.Subgraphs, mimfile.Subgraph{}, mimfile.Subgraph{})
+		cp := b.value("", boolean, mimfile.KindIntermediate)
+		cx := b.value("", f32, mimfile.KindIntermediate, 3)
+		b.g.Subgraphs[1].Inputs = []uint32{cp, cx}
+		b.g.Subgraphs[1].Outputs = []uint32{cp}
+		bp := b.value("", boolean, mimfile.KindIntermediate)
+		bx := b.value("", f32, mimfile.KindIntermediate, 3)
+		b.g.Subgraphs[2].Inputs = []uint32{bp, bx}
+		b.g.Subgraphs[2].Outputs = []uint32{bp, b.op(2, mimfile.OpAdd, f32, []int{3}, []uint32{bx, bx})}
+		outP := b.value("", boolean, mimfile.KindIntermediate)
+		outX := b.value("", f32, mimfile.KindIntermediate, 3)
+		b.g.Subgraphs[0].Ops = append(b.g.Subgraphs[0].Ops, mimfile.Op{
+			Opcode: mimfile.OpWhile, Inputs: []uint32{yes, x}, Outputs: []uint32{outP, outX},
+			Attrs: []mimfile.Attr{aSub("cond", 1), aSub("body", 2)},
+		})
+		b.output("y", outX)
+		m, err := mim.Parse(b.file(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		was := mim.MaxIterations
+		mim.MaxIterations = 50
+		defer func() { mim.MaxIterations = was }()
+		_, err = m.NewSession().Run(t.Context(), map[string]*tensor.Tensor{"x": tensor.FromSlice([]float32{1, 2, 3})})
+		if !errors.Is(err, mim.ErrFormat) {
+			t.Fatalf("an endless loop ran to %v, want ErrFormat", err)
+		}
 	})
 	t.Run("if", func(t *testing.T) {
 		b := newBuilder()
