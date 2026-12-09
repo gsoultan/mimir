@@ -62,6 +62,9 @@ func main() {
 	Generate()
 }
 
+// prefetch is how many rows ahead the kernels fetch a row into cache.
+const prefetch = 16
+
 // addRows writes the kernel for bins of s float64, s 4 or 8.
 func addRows(s int) {
 	name := fmt.Sprintf("addRows%dAVX2", s)
@@ -117,6 +120,22 @@ func addRows(s int) {
 	load(t, rowB...)
 	IMULQ(f, b)
 	ADDQ(bins, b)
+	// Fetch the bins and sums of the pair ahead into cache now: rows
+	// come in a node's order, scattered over the table, and waiting for
+	// each from memory would leave the adds idle.
+	CMPQ(n, Imm(prefetch+2))
+	JL(LabelRef(name + "_pairGo"))
+	for i := range 2 {
+		MOVLQSX(Mem{Base: rows, Disp: 4 * (prefetch + i)}, ba)
+		MOVQ(ba, bb)
+		SHLQ(rowShift, bb)
+		ADDQ(src, bb)
+		PREFETCHT0(Mem{Base: bb})
+		IMULQ(f, ba)
+		ADDQ(bins, ba)
+		PREFETCHT0(Mem{Base: ba})
+	}
+	Label(name + "_pairGo")
 	XORQ(j, j)
 	Label(name + "_pairFeature")
 	MOVQ(Mem{Base: feats, Index: j, Scale: 8}, t)

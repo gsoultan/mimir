@@ -19,6 +19,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"sync/atomic"
 
 	"github.com/gsoultan/mimir/internal/par"
 )
@@ -53,6 +54,71 @@ type grower struct {
 	// then holds each node's least and greatest allowed value.
 	mono   []int8
 	bounds [][2]float64
+	// l1 and maxDelta, when either is above 0, regularize the leaves as
+	// XGBoost's alpha and max_delta_step do; see weight and score.
+	l1, maxDelta float64
+	// colLevel and colNode, when between 0 and 1, are the fractions of
+	// the tree's features each level, and of a level's each node, may
+	// split on, as XGBoost's colsample_bylevel and colsample_bynode; 0
+	// and 1 are every feature.
+	colLevel, colNode float64
+}
+
+// regularized reports whether leaves take an L1 penalty or a step cap,
+// so values and gains are found by weight and score.
+func (gr *grower) regularized() bool { return gr.l1 > 0 || gr.maxDelta > 0 }
+
+// weight returns the value of a leaf whose rows' gradients and hessians
+// sum to g and h, held within lo and hi: -T(g)/(h+lambda), where T pulls g
+// toward 0 by the L1 penalty, capped at the max delta step, as XGBoost's
+// CalcWeight.
+func (gr *grower) weight(g, h, lo, hi float64) float64 {
+	t := g
+	if a := gr.l1; a > 0 {
+		switch {
+		case g > a:
+			t = g - a
+		case g < -a:
+			t = g + a
+		default:
+			t = 0
+		}
+	}
+	w := -t / (h + gr.cfg.l2)
+	if d := gr.maxDelta; d > 0 {
+		w = min(max(w, -d), d)
+	}
+	return min(max(w, lo), hi)
+}
+
+// score returns twice the fall in regularized loss that value w brings to
+// rows whose gradients and hessians sum to g and h. At w = weight(g, h)
+// and no cap it is T(g)²/(h+lambda), XGBoost's gain of a side.
+func (gr *grower) score(g, h, w float64) float64 {
+	return -(2*g*w + (h+gr.cfg.l2)*w*w) - 2*gr.l1*math.Abs(w)
+}
+
+// sides is the score of sums, G for each of k outputs then H for each,
+// at each output's weight.
+func (gr *grower) sides(v []float64) float64 {
+	k := gr.k
+	var sc float64
+	inf := math.Inf(1)
+	for o := range k {
+		sc += gr.score(v[o], v[k+o], gr.weight(v[o], v[k+o], -inf, inf))
+	}
+	return sc
+}
+
+// draw returns a random fraction frac of feats, at least one, in a new
+// slice; for frac 0 or 1, feats itself.
+func (gr *grower) draw(feats []int, frac float64) []int {
+	if frac <= 0 || frac >= 1 {
+		return feats
+	}
+	d := slices.Clone(feats)
+	gr.rng.Shuffle(len(d), func(a, b int) { d[a], d[b] = d[b], d[a] })
+	return d[:max(1, int(math.Round(frac*float64(len(d)))))]
 }
 
 func (gr *grower) workerCount() int {
@@ -118,6 +184,10 @@ func (gr *grower) newNode(sums []float64, lo, hi float64) int32 {
 		gr.bounds = append(gr.bounds, [2]float64{lo, hi})
 	}
 	for j := range k {
+		if gr.regularized() {
+			gr.t.Value = append(gr.t.Value, float32(gr.weight(sums[j], sums[k+j], lo, hi)))
+			continue
+		}
 		gr.t.Value = append(gr.t.Value, float32(min(max(-sums[j]/(sums[k+j]+gr.cfg.l2), lo), hi)))
 	}
 	return id
@@ -245,10 +315,24 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 		if len(open) < workers {
 			inner = workers
 		}
+		// The features each open node may split on: all the tree's, or
+		// a draw for the level and then for each node.
+		var nodeFeats [][]int
+		if (gr.colLevel > 0 && gr.colLevel < 1) || (gr.colNode > 0 && gr.colNode < 1) {
+			lf := gr.draw(gr.feats, gr.colLevel)
+			nodeFeats = make([][]int, len(level))
+			for _, i := range open {
+				nodeFeats[i] = gr.draw(lf, gr.colNode)
+			}
+		}
 		parallel(len(open), workers/inner, 1, func(lo, hi int) {
 			for _, i := range open[lo:hi] {
 				n := &level[i]
-				n.sp = gr.best(n.hist, gr.feats, n.sums, n.hi-n.lo, inner, n.vlo, n.vhi)
+				feats := gr.feats
+				if nodeFeats != nil {
+					feats = nodeFeats[i]
+				}
+				n.sp = gr.best(n.hist, feats, n.sums, n.hi-n.lo, inner, n.vlo, n.vhi)
 			}
 		})
 		var split []int
@@ -262,20 +346,7 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 			}
 			split = append(split, i)
 		}
-		mid := make([]int, len(level))
-		if len(split) < workers {
-			for _, i := range split {
-				n := &level[i]
-				mid[i] = n.lo + gr.partition(rows[n.lo:n.hi], n.sp)
-			}
-		} else {
-			parallel(len(split), workers, 1, func(lo, hi int) {
-				for _, i := range split[lo:hi] {
-					n := &level[i]
-					mid[i] = n.lo + partitionSerial(gr.b, rows[n.lo:n.hi], n.sp)
-				}
-			})
-		}
+		mid := gr.partitionLevel(rows, level, split)
 		// The next level: each split node's two children, in order.
 		next := make([]levelNode, 0, 2*len(split))
 		k := gr.k
@@ -300,6 +371,86 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 		}
 		level = next
 	}
+}
+
+// partitionLevel partitions the rows of each node split of level, as
+// partition does, the workers sharing all the nodes' rows evenly whatever
+// each node's size, and returns where each node's right side starts.
+func (gr *grower) partitionLevel(rows []int32, level []levelNode, split []int) []int {
+	mid := make([]int, len(level))
+	workers := gr.workerCount()
+	total := 0
+	for _, i := range split {
+		total += level[i].hi - level[i].lo
+	}
+	const grain = 16384
+	if workers == 1 || total < 2*grain {
+		for _, i := range split {
+			n := &level[i]
+			mid[i] = n.lo + partitionSerial(gr.b, rows[n.lo:n.hi], n.sp)
+		}
+		return mid
+	}
+	// Pieces of at most step rows, none across two nodes, a few for each
+	// worker so that they finish together.
+	step := max(grain/4, (total+4*workers-1)/(4*workers))
+	type piece struct {
+		node, lo, hi, left int
+	}
+	var pieces []piece
+	for _, i := range split {
+		n := &level[i]
+		for lo := n.lo; lo < n.hi; lo += step {
+			pieces = append(pieces, piece{node: i, lo: lo, hi: min(lo+step, n.hi)})
+		}
+	}
+	var next atomic.Int64
+	run := func(f func(j int)) {
+		next.Store(0)
+		var wg par.Group
+		for range min(workers, len(pieces)) {
+			wg.Go(func() {
+				for {
+					j := int(next.Add(1)) - 1
+					if j >= len(pieces) {
+						return
+					}
+					f(j)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	run(func(j int) {
+		p := &pieces[j]
+		p.left = partitionSerial(gr.b, rows[p.lo:p.hi], level[p.node].sp)
+	})
+	// Each piece's lefts and rights go to their places in its node, the
+	// pieces' lefts in order, then their rights.
+	gr.tmp = slices.Grow(gr.tmp[:0], len(rows))[:len(rows)]
+	type place struct{ l, r int }
+	places := make([]place, len(pieces))
+	for j := 0; j < len(pieces); {
+		node := pieces[j].node
+		e, lefts := j, 0
+		for ; e < len(pieces) && pieces[e].node == node; e++ {
+			lefts += pieces[e].left
+		}
+		l, r := level[node].lo, level[node].lo+lefts
+		mid[node] = r
+		for ; j < e; j++ {
+			places[j] = place{l, r}
+			l += pieces[j].left
+			r += pieces[j].hi - pieces[j].lo - pieces[j].left
+		}
+	}
+	run(func(j int) {
+		p, pl := &pieces[j], places[j]
+		copy(gr.tmp[pl.l:], rows[p.lo:p.lo+p.left])
+		copy(gr.tmp[pl.r:], rows[p.lo+p.left:p.hi])
+	})
+	run(func(j int) { copy(rows[pieces[j].lo:pieces[j].hi], gr.tmp[pieces[j].lo:pieces[j].hi]) })
+	return mid
 }
 
 // levelHistograms sums the histograms of the nodes need of level, over
@@ -547,6 +698,10 @@ func (gr *grower) best(hist []float64, feats []int, sums []float64, count, worke
 	total := make([]float64, s)
 	copy(total, sums)
 	total[2*k] = float64(count)
+	reg := gr.regularized()
+	if reg {
+		score = gr.sides
+	}
 	parent := score(total)
 	work := workers
 	if count < 1024 {
@@ -563,9 +718,11 @@ func (gr *grower) best(hist []float64, feats []int, sums []float64, count, worke
 			return gr.bestCat(h, j, total, parent)
 		case k == 1 && gr.mono != nil:
 			return gr.best1Bounded(h, j, total, vlo, vhi)
+		case k == 1 && reg:
+			return gr.best1Reg(h, j, total, parent)
 		case k == 1:
 			return gr.best1(h, j, total, parent)
-		case k == 3:
+		case k == 3 && !reg:
 			return gr.best3(h, j, total, parent)
 		}
 		return gr.bestK(h, j, total, parent, left, right, cum)
@@ -734,11 +891,15 @@ func (gr *grower) bestK(h []float64, j int, total []float64, parent float64, lef
 		if wl < minWeight || wr < minWeight {
 			return
 		}
-		for o := range k {
-			sl += left[o] * left[o] / (left[k+o] + l2)
-		}
-		for o := range k {
-			sr += right[o] * right[o] / (right[k+o] + l2)
+		if gr.regularized() {
+			sl, sr = gr.sides(left), gr.sides(right)
+		} else {
+			for o := range k {
+				sl += left[o] * left[o] / (left[k+o] + l2)
+			}
+			for o := range k {
+				sr += right[o] * right[o] / (right[k+o] + l2)
+			}
 		}
 		if g := sl + sr - parent; g > best.gain {
 			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft}
@@ -849,18 +1010,84 @@ func (gr *grower) best1(h []float64, j int, total []float64, parent float64) spl
 	return best
 }
 
+// best1Reg is best1 for a regularized grower: each side scores as score
+// at its weight, written out so the search stays as quick as best1's.
+func (gr *grower) best1Reg(h []float64, j int, total []float64, parent float64) split {
+	cfg := gr.cfg
+	l2, l1, md := cfg.l2, gr.l1, gr.maxDelta
+	minLeaf, minWeight := float64(cfg.minLeaf), cfg.minWeight
+	side := func(g, h float64) float64 {
+		t := g
+		switch {
+		case g > l1:
+			t = g - l1
+		case g < -l1:
+			t = g + l1
+		default:
+			return 0
+		}
+		d := h + l2
+		if md > 0 {
+			if w := -t / d; w > md || w < -md {
+				w = min(max(w, -md), md)
+				return -(2*g*w + d*w*w) - 2*l1*math.Abs(w)
+			}
+		}
+		return t * t / d
+	}
+	tg, th, tc := total[0], total[1], total[2]
+	mg, mh, mc := h[0], h[1], h[2]
+	var cg, ch, cc float64
+	best := split{feature: j}
+	try := func(bin int, lg, lh, lc float64, missLeft bool) {
+		rg, rh, rc := tg-lg, th-lh, tc-lc
+		if lc < minLeaf || rc < minLeaf || lh < minWeight || rh < minWeight {
+			return
+		}
+		if g := side(lg, lh) + side(rg, rh) - parent; g > best.gain {
+			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft, left: []float64{lg, lh}}
+		}
+	}
+	for bin := 1; bin < len(h)/4-1; bin++ {
+		if h[bin*4+2] == 0 {
+			continue
+		}
+		cg += h[bin*4]
+		ch += h[bin*4+1]
+		cc += h[bin*4+2]
+		switch {
+		case mc > 0:
+			try(bin, cg+mg, ch+mh, cc+mc, true)
+			try(bin, cg, ch, cc, false)
+		case cc >= tc-cc:
+			try(bin, cg, ch, cc, true)
+		default:
+			try(bin, cg, ch, cc, false)
+		}
+	}
+	return best
+}
+
 // best1Bounded is best1 under monotone rules: each side's value is held
 // within the node's bounds vlo and vhi, a split on a feature with a rule
 // that would turn it around is refused, and gains are scored at the held
-// values, as XGBoost does.
+// values, as XGBoost does. It also serves a regularized grower, whose
+// values and gains weight and score find.
 func (gr *grower) best1Bounded(h []float64, j int, total []float64, vlo, vhi float64) split {
 	cfg := gr.cfg
 	l2, minLeaf, minWeight := cfg.l2, float64(cfg.minLeaf), cfg.minWeight
-	rule := gr.mono[j]
+	var rule int8
+	if gr.mono != nil {
+		rule = gr.mono[j]
+	}
 	tg, th, tc := total[0], total[1], total[2]
 	mg, mh, mc := h[0], h[1], h[2]
 	value := func(g, h float64) float64 { return min(max(-g/(h+l2), vlo), vhi) }
 	score := func(g, h, w float64) float64 { return -(2*g*w + (h+l2)*w*w) }
+	if gr.regularized() {
+		value = func(g, h float64) float64 { return gr.weight(g, h, vlo, vhi) }
+		score = gr.score
+	}
 	parent := score(tg, th, value(tg, th))
 	var cg, ch, cc float64
 	best := split{feature: j}

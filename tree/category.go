@@ -204,6 +204,9 @@ func (gr *grower) bestCat(h []float64, j int, total []float64, parent float64) s
 			wr += right[k+o]
 			sc += left[o]*left[o]/(left[k+o]+l2) + right[o]*right[o]/(right[k+o]+l2)
 		}
+		if gr.regularized() {
+			sc = gr.sides(left) + gr.sides(right)
+		}
 		if wl < minWeight || wr < minWeight {
 			return
 		}

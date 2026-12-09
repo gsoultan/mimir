@@ -629,6 +629,26 @@ breast cancer and digits sets and two generated ones, boosting and
 logistic regression match XGBoost's, LightGBM's and scikit-learn's test
 scores to within half a point.
 
+Boosting is XGBoost's hist method, and speaks its language.
+`tree.XGBoost` takes an XGBoost params dict by XGBoost's own names and
+defaults (eta, max_depth, min_child_weight, gamma, lambda, alpha,
+max_delta_step, subsample, colsample_bytree/bylevel/bynode,
+scale_pos_weight, max_bin, monotone_constraints and the objectives), so
+settings tuned in Python carry over; the same knobs are options too
+(`tree.L1`, `tree.Gamma`, `tree.MaxDeltaStep`, `tree.ColSampleLevel`,
+`tree.ColSampleNode`, `tree.PosWeight`). And `tree.LoadXGBoost` reads a
+model XGBoost itself saved, as .json or .ubj, so a model trained in
+Python answers in pure Go, or in a browser, as XGBoost would:
+
+```go
+m, err := tree.XGBoost(ctx, train, map[string]any{
+	"objective": "binary:logistic", "eta": 0.1, "max_depth": 4, "reg_alpha": 0.5,
+})
+
+f, _ := os.Open("model.ubj") // booster.save_model("model.ubj") in Python
+m, err = tree.LoadXGBoost(f)
+```
+
 Three more families learn from the same tables. Package `svm` fits
 support vector machines, classifiers and ε-regression, with linear, RBF,
 polynomial and sigmoid kernels: SMO with libsvm's working-set selection
