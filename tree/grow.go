@@ -19,6 +19,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"sync/atomic"
 
 	"github.com/gsoultan/mimir/internal/par"
 )
@@ -345,20 +346,7 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 			}
 			split = append(split, i)
 		}
-		mid := make([]int, len(level))
-		if len(split) < workers {
-			for _, i := range split {
-				n := &level[i]
-				mid[i] = n.lo + gr.partition(rows[n.lo:n.hi], n.sp)
-			}
-		} else {
-			parallel(len(split), workers, 1, func(lo, hi int) {
-				for _, i := range split[lo:hi] {
-					n := &level[i]
-					mid[i] = n.lo + partitionSerial(gr.b, rows[n.lo:n.hi], n.sp)
-				}
-			})
-		}
+		mid := gr.partitionLevel(rows, level, split)
 		// The next level: each split node's two children, in order.
 		next := make([]levelNode, 0, 2*len(split))
 		k := gr.k
@@ -383,6 +371,86 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 		}
 		level = next
 	}
+}
+
+// partitionLevel partitions the rows of each node split of level, as
+// partition does, the workers sharing all the nodes' rows evenly whatever
+// each node's size, and returns where each node's right side starts.
+func (gr *grower) partitionLevel(rows []int32, level []levelNode, split []int) []int {
+	mid := make([]int, len(level))
+	workers := gr.workerCount()
+	total := 0
+	for _, i := range split {
+		total += level[i].hi - level[i].lo
+	}
+	const grain = 16384
+	if workers == 1 || total < 2*grain {
+		for _, i := range split {
+			n := &level[i]
+			mid[i] = n.lo + partitionSerial(gr.b, rows[n.lo:n.hi], n.sp)
+		}
+		return mid
+	}
+	// Pieces of at most step rows, none across two nodes, a few for each
+	// worker so that they finish together.
+	step := max(grain/4, (total+4*workers-1)/(4*workers))
+	type piece struct {
+		node, lo, hi, left int
+	}
+	var pieces []piece
+	for _, i := range split {
+		n := &level[i]
+		for lo := n.lo; lo < n.hi; lo += step {
+			pieces = append(pieces, piece{node: i, lo: lo, hi: min(lo+step, n.hi)})
+		}
+	}
+	var next atomic.Int64
+	run := func(f func(j int)) {
+		next.Store(0)
+		var wg par.Group
+		for range min(workers, len(pieces)) {
+			wg.Go(func() {
+				for {
+					j := int(next.Add(1)) - 1
+					if j >= len(pieces) {
+						return
+					}
+					f(j)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	run(func(j int) {
+		p := &pieces[j]
+		p.left = partitionSerial(gr.b, rows[p.lo:p.hi], level[p.node].sp)
+	})
+	// Each piece's lefts and rights go to their places in its node, the
+	// pieces' lefts in order, then their rights.
+	gr.tmp = slices.Grow(gr.tmp[:0], len(rows))[:len(rows)]
+	type place struct{ l, r int }
+	places := make([]place, len(pieces))
+	for j := 0; j < len(pieces); {
+		node := pieces[j].node
+		e, lefts := j, 0
+		for ; e < len(pieces) && pieces[e].node == node; e++ {
+			lefts += pieces[e].left
+		}
+		l, r := level[node].lo, level[node].lo+lefts
+		mid[node] = r
+		for ; j < e; j++ {
+			places[j] = place{l, r}
+			l += pieces[j].left
+			r += pieces[j].hi - pieces[j].lo - pieces[j].left
+		}
+	}
+	run(func(j int) {
+		p, pl := &pieces[j], places[j]
+		copy(gr.tmp[pl.l:], rows[p.lo:p.lo+p.left])
+		copy(gr.tmp[pl.r:], rows[p.lo+p.left:p.hi])
+	})
+	run(func(j int) { copy(rows[pieces[j].lo:pieces[j].hi], gr.tmp[pieces[j].lo:pieces[j].hi]) })
+	return mid
 }
 
 // levelHistograms sums the histograms of the nodes need of level, over

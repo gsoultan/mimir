@@ -169,6 +169,11 @@ func (m *Model) Predict(x []float32) []float32 {
 	k := m.Outputs
 	raw := make([]float32, n*k)
 	f := m.Features
+	// Enough rows pay for laying the trees out flat first.
+	var ff *flatForest
+	if n >= 16 {
+		ff = flatten(m)
+	}
 	parallel(n, 0, 256, func(lo, hi int) {
 		var buf []float32
 		if len(m.Categories) > 0 {
@@ -177,6 +182,7 @@ func (m *Model) Predict(x []float32) []float32 {
 		// Rows go a block at a time through one tree after another, so
 		// a tree's nodes stay in cache for the block. Each row still adds
 		// up its trees in order.
+		var leafAt [predictBlock]int32
 		for b := lo; b < hi; b += predictBlock {
 			e := min(b+predictBlock, hi)
 			rows := x[b*f : e*f]
@@ -191,6 +197,24 @@ func (m *Model) Predict(x []float32) []float32 {
 				copy(raw[i*k:i*k+k], m.Base)
 			}
 			for t := range m.Trees {
+				if ff != nil && ff.root[t] >= 0 {
+					out, sc := ff.out[t], m.Scale
+					ats := leafAt[:e-b]
+					ff.leaves(t, rows, f, ats)
+					for i := b; i < e; i++ {
+						at := ats[i-b]
+						if out >= 0 {
+							raw[i*k+int(out)] += sc * ff.values[at]
+							continue
+						}
+						v := ff.values[at : at+int32(k)]
+						r := raw[i*k : i*k+k]
+						for j := range r {
+							r[j] += sc * v[j]
+						}
+					}
+					continue
+				}
 				tr := &m.Trees[t]
 				for i := b; i < e; i++ {
 					row := rows[(i-b)*f : (i-b+1)*f]

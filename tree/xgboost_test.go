@@ -235,3 +235,40 @@ func equalTrees(a, b *Model) bool {
 }
 
 func slicesEqual[T comparable](a, b []T) bool { return slices.Equal(a, b) }
+
+// TestFlatPredict checks that the flat layout Predict uses for many rows
+// answers exactly as the trees do one row at a time, NaNs included.
+func TestFlatPredict(t *testing.T) {
+	ctx := context.Background()
+	d := table(500, 4, 9, quadrant)
+	for i := 0; i < len(d.X); i += 7 {
+		d.X[i] = float32(math.NaN())
+	}
+	m3, err := GradientBoosting(ctx, d, tabular.Classification, Trees(20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join("testdata", "xgboost", "multi.ubj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	imported, err := LoadXGBoost(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*Model{m3, imported} {
+		x := table(300, m.Features, 3, quadrant).X
+		for i := 0; i < len(x); i += 5 {
+			x[i] = float32(math.NaN())
+		}
+		all := m.Predict(x)
+		per := len(all) / 300
+		for i := range 300 {
+			one := m.Predict(x[i*m.Features : (i+1)*m.Features])
+			if !slices.Equal(one, all[i*per:(i+1)*per]) {
+				t.Fatalf("row %d: %v alone, %v in a batch", i, one, all[i*per:(i+1)*per])
+			}
+		}
+	}
+}
