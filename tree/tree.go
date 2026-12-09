@@ -169,6 +169,10 @@ func (m *Model) Predict(x []float32) []float32 {
 	k := m.Outputs
 	raw := make([]float32, n*k)
 	f := m.Features
+	// Each tree's scaled value is rounded before it is added, by the
+	// float32 conversions below, so no CPU fuses the multiply into the
+	// add: answers are the same on every architecture, and the same as a
+	// Model whose leaves hold the scaled values, as Module.Model makes.
 	// Enough rows pay for laying the trees out flat first.
 	var ff *flatForest
 	if n >= 16 {
@@ -204,13 +208,13 @@ func (m *Model) Predict(x []float32) []float32 {
 					for i := b; i < e; i++ {
 						at := ats[i-b]
 						if out >= 0 {
-							raw[i*k+int(out)] += sc * ff.values[at]
+							raw[i*k+int(out)] += float32(sc * ff.values[at])
 							continue
 						}
 						v := ff.values[at : at+int32(k)]
 						r := raw[i*k : i*k+k]
 						for j := range r {
-							r[j] += sc * v[j]
+							r[j] += float32(sc * v[j])
 						}
 					}
 					continue
@@ -227,7 +231,7 @@ func (m *Model) Predict(x []float32) []float32 {
 					v := tr.Value[int(leaf)*k : int(leaf)*k+k]
 					r := raw[i*k : i*k+k]
 					for j := range r {
-						r[j] += m.Scale * v[j]
+						r[j] += float32(m.Scale * v[j])
 					}
 				}
 			}
