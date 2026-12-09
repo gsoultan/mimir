@@ -35,8 +35,8 @@ import (
 	"math"
 	"runtime"
 	"slices"
-	"sync"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
 )
@@ -249,7 +249,7 @@ func (m *Model) Neighbors(x []float32) [][]Neighbor {
 	m.scale(x, z)
 	out := make([][]Neighbor, n)
 	workers := min(runtime.GOMAXPROCS(0), max(n, 1))
-	var wg sync.WaitGroup
+	var wg par.Group
 	for w := range workers {
 		wg.Go(func() {
 			var h worst

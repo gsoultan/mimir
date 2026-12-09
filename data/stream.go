@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tensor"
 )
 
@@ -298,7 +299,9 @@ func (s *Stream) startReaders(ctx context.Context, wg *sync.WaitGroup, order []i
 					return
 				}
 				sh := &p.shards[pos]
-				sh.err = s.readShard(ctx, order[pos], sh.out, p.free)
+				// A panic in a Source must not end the program: it ends
+				// the epoch with an error instead.
+				sh.err = par.Try(func() error { return s.readShard(ctx, order[pos], sh.out, p.free) })
 				close(sh.out)
 			}
 		})

@@ -21,6 +21,8 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+
+	"github.com/gsoultan/mimir/internal/par"
 )
 
 // RandomForest is a random survival forest, as Ishwaran, Kogalur,
@@ -93,11 +95,9 @@ func Forest(ctx context.Context, d Data, opts ...Option) (*RandomForest, error) 
 	oobN := make([]int, n)
 	var mu sync.Mutex
 	jobs := make(chan int)
-	var wg sync.WaitGroup
+	var wg par.Group
 	for range c.workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			g := grower{d: d, c: c, timeIdx: timeIdx, k: len(times)}
 			for t := range jobs {
 				r := rand.New(rand.NewPCG(c.seed, uint64(t)))
@@ -126,7 +126,7 @@ func Forest(ctx context.Context, d Data, opts ...Option) (*RandomForest, error) 
 				}
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	var cerr error
 send:
@@ -136,6 +136,8 @@ send:
 		case <-ctx.Done():
 			cerr = ctx.Err()
 			break send
+		case <-wg.Failed():
+			break send // Wait raises the panic
 		}
 	}
 	close(jobs)

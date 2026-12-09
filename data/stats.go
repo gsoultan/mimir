@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tensor"
 )
 
@@ -122,7 +123,7 @@ func Statistics(ctx context.Context, src Source, opts ...Option) (*Stats, error)
 					return
 				}
 				acc := <-free
-				if err := accumulate(ctx, src, i, acc, sums, x, y); err != nil {
+				if err := par.Try(func() error { return accumulate(ctx, src, i, acc, sums, x, y) }); err != nil {
 					errs[i] = fmt.Errorf("data: shard %d: %w", i, err)
 					cancel()
 					return

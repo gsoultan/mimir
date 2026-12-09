@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/gsoultan/mimir/bayes"
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/linear"
 	"github.com/gsoultan/mimir/metrics"
 	"github.com/gsoultan/mimir/neighbors"
@@ -212,7 +213,14 @@ func Search(ctx context.Context, d tabular.Data, task tabular.Task, opts ...Opti
 		}
 		t0 := time.Now()
 		tr := Trial{Candidate: cand}
-		s, plain, p, err := evaluate(ctx, d, c, fitter(cand, task, c), score, plainScore(task))
+		var s, plain float64
+		var p []float32
+		// A candidate that panics on these data fails its trial, as one
+		// that returns an error does, and the others still run.
+		err := par.Try(func() (err error) {
+			s, plain, p, err = evaluate(ctx, d, c, fitter(cand, task, c), score, plainScore(task))
+			return err
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()

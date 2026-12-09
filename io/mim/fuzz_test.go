@@ -18,6 +18,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	mimfile "github.com/gsoultan/mimir-model"
 
@@ -139,4 +140,26 @@ type bytesBuffer []byte
 func (b *bytesBuffer) Write(p []byte) (int, error) {
 	*b = append(*b, p...)
 	return len(p), nil
+}
+
+// FuzzParse parses arbitrary bytes as a Mimir Model file and, when they
+// parse, runs the model on zero inputs: either may fail, but nothing may
+// panic or hang.
+func FuzzParse(f *testing.F) {
+	b := newBuilder()
+	x := b.input("x", mimfile.F32, 2, 3)
+	b.output("y", b.op(0, mimfile.OpNeg, mimfile.F32, []int{2, 3}, []uint32{x}))
+	f.Add(b.file(f))
+	tensor.SetMemoryBudget(tensor.CPU(), 256<<20)
+	f.Cleanup(func() { tensor.SetMemoryBudget(tensor.CPU(), 0) })
+	f.Fuzz(func(t *testing.T, data []byte) {
+		m, err := mim.Parse(data)
+		if err != nil {
+			return
+		}
+		defer m.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = m.NewSession().Run(ctx, nil)
+	})
 }

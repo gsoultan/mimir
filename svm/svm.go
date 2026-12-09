@@ -39,8 +39,8 @@ import (
 	"math"
 	"runtime"
 	"slices"
-	"sync"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
 )
@@ -269,7 +269,7 @@ func (m *Model) fitClasses(ctx context.Context, x, y []float32, c config) error 
 	if c.kernel != Linear {
 		k = newKernel(m, x, n, c)
 	}
-	var wg sync.WaitGroup
+	var wg par.Group
 	sem := make(chan struct{}, c.workers)
 	for o := range m.Outputs {
 		wg.Go(func() {
@@ -468,7 +468,7 @@ func (m *Model) decisions(x []float32, parallel bool) []float32 {
 	if parallel {
 		workers = min(runtime.GOMAXPROCS(0), max(n/64, 1))
 	}
-	var wg sync.WaitGroup
+	var wg par.Group
 	for w := range workers {
 		wg.Go(func() { rows(w*n/workers, (w+1)*n/workers) })
 	}

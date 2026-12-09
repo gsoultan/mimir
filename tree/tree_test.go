@@ -388,3 +388,15 @@ func TestIsolationForestScoresOutliersHigh(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkPredict(b *testing.B) {
+	d := table(20_000, 20, 19, wave)
+	m, err := GradientBoosting(context.Background(), d, tabular.Regression, Trees(100))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		m.Predict(d.X)
+	}
+}

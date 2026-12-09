@@ -19,7 +19,8 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
-	"sync"
+
+	"github.com/gsoultan/mimir/internal/par"
 )
 
 // A grower grows one tree from gradients, the way XGBoost does: each row i
@@ -447,7 +448,20 @@ func (gr *grower) histogram(rows []int32, feats []int) []float64 {
 	if gr.workers <= 0 {
 		work = min(runtime.GOMAXPROCS(0), max(len(rows)/grain, 1))
 	}
-	hist := gr.alloc()
+	// A node that draws a few features reads only their bins: clearing
+	// and merging the rest of the histogram is wasted work.
+	every := len(feats) >= gr.b.f
+	alloc := func() []float64 {
+		if every {
+			return gr.alloc()
+		}
+		h := gr.allocDirty()
+		for _, j := range feats {
+			clear(h[gr.b.off[j]*sz : (gr.b.off[j]+gr.b.nb[j])*sz])
+		}
+		return h
+	}
+	hist := alloc()
 	if work == 1 {
 		// Too few rows to split among goroutines: split the features
 		// among them instead, once there are enough rows to pay for it.
@@ -464,22 +478,35 @@ func (gr *grower) histogram(rows []int32, feats []int) []float64 {
 	parts := make([][]float64, work)
 	parts[0] = hist
 	for w := 1; w < work; w++ {
-		parts[w] = gr.alloc()
+		parts[w] = alloc()
 	}
 	step := (len(rows) + work - 1) / work
-	var wg sync.WaitGroup
+	var wg par.Group
 	for w := range work {
 		lo, hi := min(w*step, len(rows)), min((w+1)*step, len(rows))
 		wg.Go(func() { addRows(parts[w], gr.b, feats, offs, rows[lo:hi], gr.gh, sz) })
 	}
 	wg.Wait()
 	for _, p := range parts[1:] {
-		for i, v := range p {
-			hist[i] += v
+		if every {
+			addTo(hist, p)
+		} else {
+			for _, j := range feats {
+				lo, hi := gr.b.off[j]*sz, (gr.b.off[j]+gr.b.nb[j])*sz
+				addTo(hist[lo:hi], p[lo:hi])
+			}
 		}
 		gr.release(p)
 	}
 	return hist
+}
+
+// addTo adds src to dst, element by element.
+func addTo(dst, src []float64) {
+	dst = dst[:len(src)]
+	for i, v := range src {
+		dst[i] += v
+	}
 }
 
 // interleave lays out the gradients g and hessians h of k outputs a row
@@ -521,36 +548,46 @@ func (gr *grower) best(hist []float64, feats []int, sums []float64, count, worke
 	copy(total, sums)
 	total[2*k] = float64(count)
 	parent := score(total)
-	results := make([]split, len(feats))
 	work := workers
 	if count < 1024 {
 		work = 1
 	}
+	// one finds the best split on feats[fi], with three stride-long
+	// scratch slices.
+	one := func(fi int, left, right, cum []float64) split {
+		j := feats[fi]
+		base := gr.b.off[j] * s
+		h := hist[base : base+gr.b.nb[j]*s]
+		switch {
+		case gr.b.cat != nil && gr.b.cat[j] > 0:
+			return gr.bestCat(h, j, total, parent)
+		case k == 1 && gr.mono != nil:
+			return gr.best1Bounded(h, j, total, vlo, vhi)
+		case k == 1:
+			return gr.best1(h, j, total, parent)
+		case k == 3:
+			return gr.best3(h, j, total, parent)
+		}
+		return gr.bestK(h, j, total, parent, left, right, cum)
+	}
+	var best split
+	if work == 1 || len(feats) < 2*4 {
+		// Serially, without a split per feature held at once.
+		scratch := make([]float64, 3*s)
+		for fi := range feats {
+			if r := one(fi, scratch[:s:s], scratch[s:2*s:2*s], scratch[2*s:]); r.gain > best.gain {
+				best = r
+			}
+		}
+		return best
+	}
+	results := make([]split, len(feats))
 	parallel(len(feats), work, 4, func(lo, hi int) {
-		left, right := make([]float64, s), make([]float64, s)
+		scratch := make([]float64, 3*s)
 		for fi := lo; fi < hi; fi++ {
-			j := feats[fi]
-			base := gr.b.off[j] * s
-			if gr.b.cat != nil && gr.b.cat[j] > 0 {
-				results[fi] = gr.bestCat(hist[base:base+gr.b.nb[j]*s], j, total, parent)
-				continue
-			}
-			if k == 1 && gr.mono != nil {
-				results[fi] = gr.best1Bounded(hist[base:base+gr.b.nb[j]*s], j, total, vlo, vhi)
-				continue
-			}
-			if k == 1 {
-				results[fi] = gr.best1(hist[base:base+gr.b.nb[j]*s], j, total, parent)
-				continue
-			}
-			if k == 3 {
-				results[fi] = gr.best3(hist[base:base+gr.b.nb[j]*s], j, total, parent)
-				continue
-			}
-			results[fi] = gr.bestK(hist[base:base+gr.b.nb[j]*s], j, total, parent, left, right)
+			results[fi] = one(fi, scratch[:s:s], scratch[s:2*s:2*s], scratch[2*s:])
 		}
 	})
-	var best split
 	for _, r := range results {
 		if r.gain > best.gain {
 			best = r
@@ -575,7 +612,7 @@ func (gr *grower) partition(rows []int32, sp split) int {
 	work = min(work, len(rows)/grain)
 	step := (len(rows) + work - 1) / work
 	lefts := make([]int, work)
-	var wg sync.WaitGroup
+	var wg par.Group
 	for w := range work {
 		wg.Go(func() {
 			lefts[w] = partitionSerial(gr.b, rows[min(w*step, len(rows)):min((w+1)*step, len(rows))], sp)
@@ -669,13 +706,13 @@ func (gr *grower) release(h []float64) {
 }
 
 // bestK is best's search of one feature for more than one output, given
-// the feature's bins h, a stride of sums each, and two stride-long
+// the feature's bins h, a stride of sums each, and three stride-long
 // scratch slices.
-func (gr *grower) bestK(h []float64, j int, total []float64, parent float64, left, right []float64) split {
+func (gr *grower) bestK(h []float64, j int, total []float64, parent float64, left, right, cum []float64) split {
 	k, s, cfg := gr.k, gr.stride(), gr.cfg
 	l2, minLeaf, minWeight := cfg.l2, float64(cfg.minLeaf), cfg.minWeight
 	miss := h[:s:s]
-	cum := make([]float64, s)
+	clear(cum)
 	best := split{feature: j}
 	var bestLeft []float64
 	try := func(bin int, missLeft bool) {

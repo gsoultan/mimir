@@ -35,8 +35,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"runtime"
-	"sync"
 
+	"github.com/gsoultan/mimir/internal/par"
 	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
 )
@@ -300,7 +300,7 @@ func rows(n, workers int, f func(w, lo, hi int)) {
 		f(0, 0, n)
 		return
 	}
-	var wg sync.WaitGroup
+	var wg par.Group
 	step := (n + workers - 1) / workers
 	for w := range workers {
 		lo, hi := min(w*step, n), min((w+1)*step, n)
