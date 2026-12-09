@@ -31,7 +31,7 @@ import (
 // sigmoid for two classes and a softmax for more.
 func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, opts ...Option) (*Model, error) {
 	c := &config{trees: 100, rate: 0.1, maxDepth: 6, minLeaf: 1, minWeight: 1, l2: 1,
-		subsample: 1, colsample: 1, bins: 255, seed: 1}
+		subsample: 1, colsample: 1, colLevel: 1, colNode: 1, posWeight: 1, bins: 255, seed: 1}
 	for _, o := range opts {
 		o(c)
 	}
@@ -91,13 +91,17 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 	} else {
 		m.Base = base(m, d.Y)
 	}
+	if c.posWeight != 1 && m.Link != Sigmoid {
+		return nil, fmt.Errorf("tree: positive class weight for a model of %d classes: %w", m.Classes, tensor.ErrShape)
+	}
 	mono := c.monoRules(f)
 	if mono != nil && k > 1 {
 		return nil, fmt.Errorf("tree: monotone rules for a model of %d classes: %w", m.Classes, tensor.ErrShape)
 	}
 
 	b := bin(d, cats, c.bins, rng, c.workers)
-	gr := &grower{b: b, k: k, rng: rng, workers: c.workers, cfg: c, gain: make([]float64, f), mono: mono}
+	gr := &grower{b: b, k: k, rng: rng, workers: c.workers, cfg: c, gain: make([]float64, f), mono: mono,
+		l1: c.l1, maxDelta: c.maxDelta, colLevel: c.colLevel, colNode: c.colNode}
 	sz := gr.stride()
 	gr.gh = interleave(make([]float32, n*k), make([]float32, n*k), k, sz)
 	if c.subsample == 1 {
@@ -125,6 +129,9 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 			objGradients(c.loss, raw, d.Y, gr.gh, sz, c.workers)
 		} else {
 			gradients(m, raw, d.Y, gr.gh, sz, c.workers)
+		}
+		if c.posWeight != 1 {
+			weighPositives(d.Y, gr.gh, sz, float32(c.posWeight))
 		}
 		rows = rows[:0]
 		if c.subsample < 1 {
@@ -285,6 +292,17 @@ func gradients(m *Model, raw, y, gh []float32, sz, workers int) {
 			}
 		}
 	})
+}
+
+// weighPositives scales the gradient and hessian of each row of class 1
+// by w, as XGBoost's scale_pos_weight.
+func weighPositives(y, gh []float32, sz int, w float32) {
+	for i, v := range y {
+		if v == 1 {
+			gh[i*sz] *= w
+			gh[i*sz+1] *= w
+		}
+	}
 }
 
 // logLoss returns m's mean loss at raw for answers y: squared error for

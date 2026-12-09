@@ -39,7 +39,7 @@ func RandomForest(ctx context.Context, d tabular.Data, task tabular.Task, opts .
 	if task == tabular.Classification {
 		perNode = max(1, int(math.Round(math.Sqrt(float64(d.Features)))))
 	}
-	c := &config{trees: 100, rate: 1, maxDepth: math.MaxInt32, minLeaf: 1, subsample: 1, colsample: 1,
+	c := &config{trees: 100, rate: 1, maxDepth: math.MaxInt32, minLeaf: 1, subsample: 1, colsample: 1, colLevel: 1, colNode: 1, posWeight: 1,
 		bins: 255, seed: 1, bootstrap: true, perNode: min(perNode, max(d.Features, 0))}
 	return forest(ctx, d, task, c, opts)
 }
@@ -48,7 +48,7 @@ func RandomForest(ctx context.Context, d tabular.Data, task tabular.Task, opts .
 // node, from every row, as scikit-learn's DecisionTreeClassifier and
 // DecisionTreeRegressor do.
 func DecisionTree(ctx context.Context, d tabular.Data, task tabular.Task, opts ...Option) (*Model, error) {
-	c := &config{trees: 1, rate: 1, maxDepth: math.MaxInt32, minLeaf: 1, subsample: 1, colsample: 1,
+	c := &config{trees: 1, rate: 1, maxDepth: math.MaxInt32, minLeaf: 1, subsample: 1, colsample: 1, colLevel: 1, colNode: 1, posWeight: 1,
 		bins: 255, seed: 1}
 	return forest(ctx, d, task, c, opts)
 }

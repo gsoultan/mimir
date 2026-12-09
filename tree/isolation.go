@@ -40,7 +40,7 @@ const Isolation Link = "isolation"
 // rest. Answers in d.Y are not read. Trees, Samples, Seed and Workers
 // apply; a NaN goes right at every cut.
 func IsolationForest(ctx context.Context, x []float32, features int, opts ...Option) (*Model, error) {
-	c := &config{trees: 100, rate: 1, maxDepth: 1, minLeaf: 1, subsample: 1, colsample: 1, bins: 255, seed: 1, samples: 256}
+	c := &config{trees: 100, rate: 1, maxDepth: 1, minLeaf: 1, subsample: 1, colsample: 1, colLevel: 1, colNode: 1, posWeight: 1, bins: 255, seed: 1, samples: 256}
 	for _, o := range opts {
 		o(c)
 	}

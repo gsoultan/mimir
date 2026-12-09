@@ -33,8 +33,13 @@ type config struct {
 	minWeight float64
 	minGain   float64
 	l2        float64
+	l1        float64
+	maxDelta  float64
+	posWeight float64
 	subsample float64
 	colsample float64
+	colLevel  float64
+	colNode   float64
 	perNode   int
 	bins      int
 	classes   int
@@ -75,6 +80,37 @@ func MinGain(g float64) Option { return func(c *config) { c.minGain = g } }
 // L2 sets the penalty on boosted leaf values, as XGBoost's lambda. The
 // default is 1.
 func L2(l float64) Option { return func(c *config) { c.l2 = l } }
+
+// L1 sets the L1 penalty on boosted leaf values, as XGBoost's alpha: it
+// pulls each leaf's sum of gradients toward zero by l before the leaf's
+// value and its split's gain are found, so leaves of little evidence fall
+// to zero. The default is 0.
+func L1(l float64) Option { return func(c *config) { c.l1 = l } }
+
+// Gamma sets the least fall in loss a boosted split must bring, as
+// XGBoost's gamma (min_split_loss), in XGBoost's units. It is MinGain
+// scaled to match: MinGain counts gain twice as large. The default is 0.
+func Gamma(g float64) Option { return func(c *config) { c.minGain = 2 * g } }
+
+// MaxDeltaStep caps how far any boosted leaf may move a row's raw
+// answer, before the learning rate, as XGBoost's max_delta_step. It
+// steadies log loss on classes that are rare. The default is 0, no cap.
+func MaxDeltaStep(d float64) Option { return func(c *config) { c.maxDelta = d } }
+
+// PosWeight weighs each row of class 1 of a two-class boosted model by w
+// and the others by 1, as XGBoost's scale_pos_weight: the number of
+// class 0 rows over class 1 rows balances the two. The default is 1.
+func PosWeight(w float64) Option { return func(c *config) { c.posWeight = w } }
+
+// ColSampleLevel sets the fraction of a boosted tree's features that each
+// level of it may split on, drawn afresh for each level, as XGBoost's
+// colsample_bylevel. The default is 1.
+func ColSampleLevel(f float64) Option { return func(c *config) { c.colLevel = f } }
+
+// ColSampleNode sets the fraction of a level's features that each node of
+// a boosted tree may split on, drawn afresh for each node, as XGBoost's
+// colsample_bynode. The default is 1.
+func ColSampleNode(f float64) Option { return func(c *config) { c.colNode = f } }
 
 // Subsample sets the fraction of rows each boosted tree learns from,
 // drawn afresh for each. The default is 1, every row.
@@ -143,6 +179,16 @@ func (c *config) check(d tabular.Data) error {
 		return bad("subsample", c.subsample)
 	case !(c.colsample > 0 && c.colsample <= 1):
 		return bad("column sample", c.colsample)
+	case !(c.colLevel > 0 && c.colLevel <= 1):
+		return bad("column sample by level", c.colLevel)
+	case !(c.colNode > 0 && c.colNode <= 1):
+		return bad("column sample by node", c.colNode)
+	case c.l1 < 0 || math.IsNaN(c.l1) || math.IsInf(c.l1, 0):
+		return bad("L1", c.l1)
+	case c.maxDelta < 0 || math.IsNaN(c.maxDelta):
+		return bad("max delta step", c.maxDelta)
+	case !(c.posWeight > 0) || math.IsInf(c.posWeight, 0):
+		return bad("positive class weight", c.posWeight)
 	case c.perNode < 0 || c.perNode > d.Features:
 		return bad("features per node", c.perNode)
 	case c.bins < 2 || c.bins > 255:
