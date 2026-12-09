@@ -15,10 +15,13 @@
 package tree
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 
+	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
 )
 
@@ -276,4 +279,104 @@ func withCodes(x *tensor.Tensor, cats []Category) *tensor.Tensor {
 		cols = append(cols, tensor.Where(set.Max(1).Unsqueeze(1).Greater(tensor.Scalar[float32](0.5)), code, nan))
 	}
 	return tensor.Cat(1, cols...)
+}
+
+// Model returns the trees of mod as a Model, which answers on the CPU far
+// faster than Forward's tensor operations: a Module loaded from a Mimir
+// Model file becomes a Model that predicts exactly as the one it was
+// saved from. Its Scale is 1, the leaves' values already scaled, and it
+// has no Importance or Loss, which a Module does not keep.
+func (mod *Module) Model() (*Model, error) {
+	ctx := context.Background()
+	s := mod.shape
+	i32 := func(p *tensor.Param) ([]int32, error) { return p.Value().Data[int32](ctx) }
+	f32 := func(p *tensor.Param) ([]float32, error) { return p.Value().Data[float32](ctx) }
+	roots, e1 := i32(mod.Roots)
+	feature, e2 := i32(mod.Feature)
+	left, e3 := i32(mod.Left)
+	right, e4 := i32(mod.Right)
+	missing, e5 := i32(mod.Missing)
+	threshold, e6 := f32(mod.Threshold)
+	value, e7 := f32(mod.Value)
+	base, e8 := f32(mod.Base)
+	if err := errors.Join(e1, e2, e3, e4, e5, e6, e7, e8); err != nil {
+		return nil, err
+	}
+	var catOff, catSize, catLeft []int32
+	if mod.Cat != nil {
+		var e9, e10, e11 error
+		catOff, e9 = i32(mod.Cat.Offset)
+		catSize, e10 = i32(mod.Cat.Size)
+		catLeft, e11 = i32(mod.Cat.Left)
+		if err := errors.Join(e9, e10, e11); err != nil {
+			return nil, err
+		}
+	}
+	k := max(s.Outputs, 1)
+	m := &Model{Features: s.Features, Classes: s.Classes, Outputs: k, Link: s.Link, Scale: 1,
+		Base: base, Categories: slices.Clone(s.Categories), Task: tabular.Regression}
+	if s.Classes > 0 {
+		m.Task = tabular.Classification
+	}
+	if s.Trees == 0 {
+		return m, nil
+	}
+	nodes := len(feature)
+	bad := fmt.Errorf("tree: module tables do not form trees: %w", tensor.ErrShape)
+	if len(roots) != s.Trees || len(left) != nodes || len(right) != nodes || len(missing) != nodes ||
+		len(threshold) != nodes || len(value) != nodes*k || len(base) != k {
+		return nil, bad
+	}
+	m.Trees = make([]Tree, s.Trees)
+	for ti, off := range roots {
+		end := int32(nodes)
+		if ti+1 < len(roots) {
+			end = roots[ti+1]
+		}
+		if off < 0 || end <= off || end > int32(nodes) {
+			return nil, bad
+		}
+		n := int(end - off)
+		t := &m.Trees[ti]
+		t.Feature, t.Threshold = make([]int32, n), make([]float32, n)
+		t.Left, t.Right, t.MissingLeft = make([]int32, n), make([]int32, n), make([]bool, n)
+		t.Value = slices.Clone(value[int(off)*k : int(end)*k])
+		for i := range n {
+			g := off + int32(i)
+			if left[g] == g && right[g] == g {
+				t.Feature[i], t.Left[i], t.Right[i] = -1, -1, -1
+				continue
+			}
+			l, r := left[g]-off, right[g]-off
+			if l <= int32(i) || r <= int32(i) || l >= int32(n) || r >= int32(n) {
+				return nil, bad
+			}
+			t.Feature[i], t.Threshold[i], t.Left[i], t.Right[i] = feature[g], threshold[g], l, r
+			t.MissingLeft[i] = missing[g] == left[g]
+			if mod.Cat == nil || (catSize[g] == 0 && int(feature[g]) < s.Features) {
+				if feature[g] < 0 || int(feature[g]) >= s.Features {
+					return nil, bad
+				}
+				continue
+			}
+			// A category split reads its column's code, past the row's
+			// features: back to the column's first feature, and its set.
+			grp := int(feature[g]) - s.Features
+			if grp < 0 || grp >= len(s.Categories) || catOff[g] < 0 || int(catOff[g]+catSize[g]) > len(catLeft) {
+				return nil, bad
+			}
+			t.Feature[i] = int32(s.Categories[grp].Feature)
+			set := make([]uint64, (catSize[g]+63)/64)
+			for c, on := range catLeft[catOff[g] : catOff[g]+catSize[g]] {
+				if on != 0 {
+					set[c>>6] |= 1 << (c & 63)
+				}
+			}
+			if t.Cats == nil {
+				t.Cats = make([][]uint64, n)
+			}
+			t.Cats[i] = set
+		}
+	}
+	return m, nil
 }

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/gsoultan/mimir/io/mim"
@@ -62,6 +63,13 @@ func TestModuleAnswersAsPredict(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.Close()
+			back, err := mod.Model()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := back.Predict(d.X); !slices.Equal(got, want) {
+				t.Fatalf("%s, %s: the Model of a loaded Module answers differently", tc.name, name)
+			}
 			out := mod.Forward(tensor.FromSlice(d.X, d.Rows(), 3))
 			if tc.task == tabular.Classification {
 				out = out.Softmax(1)

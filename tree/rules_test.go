@@ -22,6 +22,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/gsoultan/mimir/io/mim"
@@ -146,6 +147,13 @@ func TestCategoryModuleAnswersAsPredict(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.Close()
+		fromMod, err := mod.Model()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fromMod.Predict(q.X); !slices.Equal(got, want) {
+			t.Fatalf("one-hot %v: the Model of a loaded Module answers differently", oneHot)
+		}
 		got, err := mod.Forward(tensor.FromSlice(q.X, q.Rows(), q.Features)).Softmax(1).Data[float32](ctx)
 		if err != nil {
 			t.Fatal(err)
