@@ -95,7 +95,7 @@ func (s *Session) Run(ctx context.Context, inputs map[string]*tensor.Tensor) (ma
 		if t.DType() != info.DType() {
 			return nil, fmt.Errorf("mim: input %q of type %s is a tensor of %s, want %s: %w", info.Name, info.Type, t.DType(), info.DType(), tensor.ErrDType)
 		}
-		if err := r.bind(vi, t.Shape()); err != nil {
+		if err := r.bindShape(vi, t); err != nil {
 			return nil, fmt.Errorf("mim: input %q: %w", info.Name, err)
 		}
 		if i == 0 {
@@ -144,7 +144,7 @@ func (s *Session) Run(ctx context.Context, inputs map[string]*tensor.Tensor) (ma
 		default:
 			continue
 		}
-		if err := r.bind(vi, r.env[vi].Shape()); err != nil {
+		if err := r.bindShape(vi, r.env[vi]); err != nil {
 			return nil, fmt.Errorf("mim: %s %q: %w", kindName(v.Kind), valueName(v, vi), err)
 		}
 	}
@@ -294,27 +294,33 @@ type run struct {
 func (r *run) bind(vi uint32, shape []int) error {
 	decl := r.m.g.Values[vi].Shape
 	if len(shape) != len(decl) {
-		return fmt.Errorf("shape %v, want rank %d: %w", shape, len(decl), tensor.ErrShape)
+		return fmt.Errorf("shape %v, want rank %d: %w", slices.Clone(shape), len(decl), tensor.ErrShape)
 	}
 	for i, d := range decl {
 		if !d.Symbolic() {
 			if int64(shape[i]) != int64(d) {
-				return fmt.Errorf("shape %v, want %v: %w", shape, r.declared(vi), tensor.ErrShape)
+				return fmt.Errorf("shape %v, want %v: %w", slices.Clone(shape), r.declared(vi), tensor.ErrShape)
 			}
 			continue
 		}
 		s := d.SymIndex()
 		switch {
 		case r.syms[s] >= 0 && r.syms[s] != shape[i]:
-			return fmt.Errorf("shape %v, want %v with %s = %d: %w", shape, r.declared(vi), r.m.g.SymDims[s].Name, r.syms[s], tensor.ErrShape)
+			return fmt.Errorf("shape %v, want %v with %s = %d: %w", slices.Clone(shape), r.declared(vi), r.m.g.SymDims[s].Name, r.syms[s], tensor.ErrShape)
 		case r.syms[s] < 0:
 			if b := r.m.g.SymDims[s].Bound; b >= 0 && int64(shape[i]) > b {
-				return fmt.Errorf("shape %v: %s = %d is above its bound %d: %w", shape, r.m.g.SymDims[s].Name, shape[i], b, tensor.ErrShape)
+				return fmt.Errorf("shape %v: %s = %d is above its bound %d: %w", slices.Clone(shape), r.m.g.SymDims[s].Name, shape[i], b, tensor.ErrShape)
 			}
 			r.syms[s] = shape[i]
 		}
 	}
 	return nil
+}
+
+// bindShape is bind with the shape of t, read without an allocation.
+func (r *run) bindShape(vi uint32, t *tensor.Tensor) error {
+	var buf [8]int
+	return r.bind(vi, t.AppendShape(buf[:0]))
 }
 
 // declared returns the declared shape of value vi, with -1 for the
@@ -339,7 +345,7 @@ func (r *run) subgraph(sg *mimfile.Subgraph, in []*tensor.Tensor) ([]*tensor.Ten
 		return nil, fmt.Errorf("%w: a subgraph of %d inputs given %d", ErrFormat, len(sg.Inputs), len(in))
 	}
 	for i, vi := range sg.Inputs {
-		if err := r.bind(vi, in[i].Shape()); err != nil {
+		if err := r.bindShape(vi, in[i]); err != nil {
 			return nil, fmt.Errorf("mim: subgraph input %q: %w", valueName(r.m.g.Values[vi], vi), err)
 		}
 		r.env[vi] = in[i]

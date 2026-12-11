@@ -51,14 +51,22 @@ type flatForest struct {
 // flatten lays out m's trees as a flatForest.
 func flatten(m *Model) *flatForest {
 	k := m.Outputs
-	total := 0
+	total, leaves := 0, 0
 	for i := range m.Trees {
 		total += len(m.Trees[i].Feature)
+		for _, fe := range m.Trees[i].Feature {
+			if fe < 0 {
+				leaves++
+			}
+		}
 	}
 	ff := &flatForest{nodes: make([]flatNode, 0, total), value: make([]int32, 0, total),
-		root: make([]int32, len(m.Trees)), out: make([]int32, len(m.Trees)), depth: make([]int32, len(m.Trees))}
+		root: make([]int32, len(m.Trees)), out: make([]int32, len(m.Trees)), depth: make([]int32, len(m.Trees)),
+		values: make([]float32, 0, leaves)}
 	inf := float32(math.Inf(1))
-	var queue []int32
+	// The walk's queue, shared by the trees: each node of the tree, where
+	// it goes in nodes and its depth.
+	var queue, at, depth []int32
 	for ti := range m.Trees {
 		t := &m.Trees[ti]
 		if t.Cats != nil {
@@ -104,8 +112,8 @@ func flatten(m *Model) *flatForest {
 		ff.nodes = append(ff.nodes, flatNode{})
 		ff.value = append(ff.value, -1)
 		queue = append(queue[:0], 0)
-		at := []int32{root}
-		depth := []int32{0}
+		at = append(at[:0], root)
+		depth = append(depth[:0], 0)
 		for q := 0; q < len(queue); q++ {
 			src, dst := queue[q], at[q]
 			ff.depth[ti] = max(ff.depth[ti], depth[q])

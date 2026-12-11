@@ -85,10 +85,14 @@ func (o Op) RunsElementwise() bool {
 // dimensions as possible. Each view walks shape; the returned views walk
 // the returned shape over the same elements in the same order.
 func Coalesce(shape []int, views []View) ([]int, []View) {
-	dims := make([]int, 0, len(shape))
+	// The dims and every view's strides share one allocation, each a
+	// piece of rank r with room for no more.
+	r := len(shape)
+	slab := make([]int, 0, r*(len(views)+1))
+	dims := slab[0:0:r]
 	out := make([]View, len(views))
 	for v, view := range views {
-		out[v] = View{Strides: make([]int, 0, len(shape)), Offset: view.Offset}
+		out[v] = View{Strides: slab[r*(v+1) : r*(v+1) : r*(v+2)], Offset: view.Offset}
 	}
 	for d, n := range shape {
 		if n == 1 {

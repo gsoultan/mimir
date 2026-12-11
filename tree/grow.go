@@ -19,6 +19,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/gsoultan/mimir/internal/par"
@@ -62,6 +63,27 @@ type grower struct {
 	// split on, as XGBoost's colsample_bylevel and colsample_bynode; 0
 	// and 1 are every feature.
 	colLevel, colNode float64
+	// slab holds the sums of G and H of the nodes of the tree being
+	// grown, carved out by floats so a node's sums are no allocation of
+	// their own.
+	slab []float64
+	// offs, featBuf and parts are scratch that histogram, levelHistograms
+	// and node reuse from one node to the next.
+	offs    []int
+	featBuf []int
+	parts   [][]float64
+}
+
+// floats returns n zeroed float64s that stay the grower's for as long as
+// it lives, cut from a slab of many so that each node's sums cost no
+// allocation of their own. It is not safe for concurrent use.
+func (gr *grower) floats(n int) []float64 {
+	if len(gr.slab)+n > cap(gr.slab) {
+		gr.slab = make([]float64, 0, max(4096, n))
+	}
+	l := len(gr.slab)
+	gr.slab = gr.slab[:l+n]
+	return gr.slab[l : l+n : l+n]
 }
 
 // regularized reports whether leaves take an L1 penalty or a step cap,
@@ -139,6 +161,10 @@ type split struct {
 	bin      int // rows in bins 1..bin go left
 	missLeft bool
 	left     []float64 // the left side's sums of G and H
+	// l holds the left side's sums instead of left, which is then nil,
+	// for up to three outputs, so a better split found costs no
+	// allocation.
+	l [6]float64
 	// cats, for a split on a category, holds the codes sent left, a bit
 	// each.
 	cats []uint64
@@ -325,14 +351,18 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 				nodeFeats[i] = gr.draw(lf, gr.colNode)
 			}
 		}
+		// Each open node's left sums, cut here as floats may not be cut
+		// side by side.
+		k := gr.k
+		lefts := gr.floats(2 * k * len(open))
 		parallel(len(open), workers/inner, 1, func(lo, hi int) {
-			for _, i := range open[lo:hi] {
-				n := &level[i]
+			for oi := lo; oi < hi; oi++ {
+				n := &level[open[oi]]
 				feats := gr.feats
 				if nodeFeats != nil {
-					feats = nodeFeats[i]
+					feats = nodeFeats[open[oi]]
 				}
-				n.sp = gr.best(n.hist, feats, n.sums, n.hi-n.lo, inner, n.vlo, n.vhi)
+				n.sp = gr.best(n.hist, feats, n.sums, n.hi-n.lo, inner, n.vlo, n.vhi, lefts[2*k*oi:2*k*(oi+1):2*k*(oi+1)])
 			}
 		})
 		var split []int
@@ -349,12 +379,11 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 		mid := gr.partitionLevel(rows, level, split)
 		// The next level: each split node's two children, in order.
 		next := make([]levelNode, 0, 2*len(split))
-		k := gr.k
 		for _, i := range split {
 			n := &level[i]
 			sp := n.sp
 			gr.setSplit(n.id, sp)
-			rs := make([]float64, 2*k)
+			rs := gr.floats(2 * k)
 			for j := range rs {
 				rs[j] = n.sums[j] - sp.left[j]
 			}
@@ -542,7 +571,8 @@ func (gr *grower) node(rows []int32, hist, sums []float64, depth int, vlo, vhi f
 	}
 	feats := gr.feats
 	if gr.perNode > 0 && gr.perNode < len(feats) {
-		feats = slices.Clone(feats)
+		gr.featBuf = append(gr.featBuf[:0], feats...)
+		feats = gr.featBuf
 		gr.rng.Shuffle(len(feats), func(a, b int) { feats[a], feats[b] = feats[b], feats[a] })
 		feats = feats[:gr.perNode]
 		gr.release(hist)
@@ -551,7 +581,7 @@ func (gr *grower) node(rows []int32, hist, sums []float64, depth int, vlo, vhi f
 	if hist == nil {
 		hist = gr.histogram(rows, feats)
 	}
-	best := gr.best(hist, feats, sums, len(rows), gr.workers, vlo, vhi)
+	best := gr.best(hist, feats, sums, len(rows), gr.workers, vlo, vhi, gr.floats(2*k))
 	if best.gain <= cfg.minGain {
 		gr.release(hist)
 		gr.leaf(rows, id)
@@ -578,7 +608,7 @@ func (gr *grower) node(rows []int32, hist, sums []float64, depth int, vlo, vhi f
 	} else {
 		gr.release(hist)
 	}
-	rs := make([]float64, 2*k)
+	rs := gr.floats(2 * k)
 	for i := range rs {
 		rs[i] = sums[i] - best.left[i]
 	}
@@ -617,8 +647,11 @@ func (gr *grower) histogram(rows []int32, feats []int) []float64 {
 		// Too few rows to split among goroutines: split the features
 		// among them instead, once there are enough rows to pay for it.
 		w := gr.workers
-		if len(rows) < 1024 {
-			w = 1
+		if len(rows) < 1024 || len(feats) < 2*4 || w == 1 {
+			// Called directly, as parallel would: a closure handed to
+			// parallel is an allocation even when it runs it in place.
+			addRows(hist, gr.b, feats, offs, rows, gr.gh, sz)
+			return hist
 		}
 		parallel(len(feats), w, 4, func(lo, hi int) {
 			addRows(hist, gr.b, feats[lo:hi], offs[lo:hi], rows, gr.gh, sz)
@@ -626,7 +659,8 @@ func (gr *grower) histogram(rows []int32, feats []int) []float64 {
 		return hist
 	}
 	// Each goroutine sums a run of rows into a histogram of its own.
-	parts := make([][]float64, work)
+	gr.parts = slices.Grow(gr.parts[:0], work)[:work]
+	parts := gr.parts
 	parts[0] = hist
 	for w := 1; w < work; w++ {
 		parts[w] = alloc()
@@ -649,6 +683,7 @@ func (gr *grower) histogram(rows []int32, feats []int) []float64 {
 		}
 		gr.release(p)
 	}
+	clear(parts)
 	return hist
 }
 
@@ -676,81 +711,133 @@ func interleave(g, h []float32, k, sz int) []float32 {
 }
 
 // offsets returns where in a histogram the bins of each of feats start.
+// The slice is the grower's, overwritten by the next call.
 func (gr *grower) offsets(feats []int) []int {
-	offs := make([]int, len(feats))
-	for i, j := range feats {
-		offs[i] = gr.b.off[j]
+	gr.offs = gr.offs[:0]
+	for _, j := range feats {
+		gr.offs = append(gr.offs, gr.b.off[j])
 	}
-	return offs
+	return gr.offs
 }
 
 // best finds the split of most gain on any feature of feats, given the
-// node's histogram, its sums of G and H and its row count.
-func (gr *grower) best(hist []float64, feats []int, sums []float64, count, workers int, vlo, vhi float64) split {
+// node's histogram, its sums of G and H and its row count. The split's
+// left sums are written to dst, 2k long, which its left then is.
+func (gr *grower) best(hist []float64, feats []int, sums []float64, count, workers int, vlo, vhi float64, dst []float64) split {
 	k, s, cfg := gr.k, gr.stride(), gr.cfg
-	score := func(v []float64) float64 {
-		var sc float64
-		for j := range k {
-			sc += v[j] * v[j] / (v[k+j] + cfg.l2)
-		}
-		return sc
-	}
-	total := make([]float64, s)
+	buf := searchBufs.Get().(*searchBuf)
+	f := buf.floats(6 * s)
+	total := f[:s:s]
+	clear(total)
 	copy(total, sums)
 	total[2*k] = float64(count)
 	reg := gr.regularized()
+	var parent float64
 	if reg {
-		score = gr.sides
+		parent = gr.sides(total)
+	} else {
+		for j := range k {
+			parent += total[j] * total[j] / (total[k+j] + cfg.l2)
+		}
 	}
-	parent := score(total)
 	work := workers
 	if count < 1024 {
 		work = 1
 	}
-	// one finds the best split on feats[fi], with three stride-long
-	// scratch slices.
-	one := func(fi int, left, right, cum []float64) split {
-		j := feats[fi]
-		base := gr.b.off[j] * s
-		h := hist[base : base+gr.b.nb[j]*s]
-		switch {
-		case gr.b.cat != nil && gr.b.cat[j] > 0:
-			return gr.bestCat(h, j, total, parent)
-		case k == 1 && gr.mono != nil:
-			return gr.best1Bounded(h, j, total, vlo, vhi)
-		case k == 1 && reg:
-			return gr.best1Reg(h, j, total, parent)
-		case k == 1:
-			return gr.best1(h, j, total, parent)
-		case k == 3 && !reg:
-			return gr.best3(h, j, total, parent)
-		}
-		return gr.bestK(h, j, total, parent, left, right, cum)
-	}
 	var best split
 	if work == 1 || len(feats) < 2*4 {
 		// Serially, without a split per feature held at once.
-		scratch := make([]float64, 3*s)
-		for fi := range feats {
-			if r := one(fi, scratch[:s:s], scratch[s:2*s:2*s], scratch[2*s:]); r.gain > best.gain {
+		left, right, cum := f[s:2*s:2*s], f[2*s:3*s:3*s], f[3*s:4*s:4*s]
+		out, keep := f[4*s:5*s:5*s], f[5*s:6*s:6*s]
+		for _, j := range feats {
+			if r := gr.search(hist, j, total, parent, reg, vlo, vhi, left, right, cum, out); r.gain > best.gain {
+				best = r
+				if r.left != nil {
+					best.left = keep[:copy(keep, r.left)]
+				}
+			}
+		}
+	} else {
+		results := buf.results(len(feats))
+		outs := buf.outs(len(feats) * s)
+		parallel(len(feats), work, 4, func(lo, hi int) {
+			sb := searchBufs.Get().(*searchBuf)
+			sc := sb.floats(3 * s)
+			for fi := lo; fi < hi; fi++ {
+				results[fi] = gr.search(hist, feats[fi], total, parent, reg, vlo, vhi,
+					sc[:s:s], sc[s:2*s:2*s], sc[2*s:], outs[fi*s:(fi+1)*s:(fi+1)*s])
+			}
+			searchBufs.Put(sb)
+		})
+		for _, r := range results {
+			if r.gain > best.gain {
 				best = r
 			}
 		}
-		return best
+		clear(results)
 	}
-	results := make([]split, len(feats))
-	parallel(len(feats), work, 4, func(lo, hi int) {
-		scratch := make([]float64, 3*s)
-		for fi := lo; fi < hi; fi++ {
-			results[fi] = one(fi, scratch[:s:s], scratch[s:2*s:2*s], scratch[2*s:])
+	if best.gain > 0 {
+		if best.left != nil {
+			copy(dst, best.left)
+		} else {
+			copy(dst, best.l[:2*k])
 		}
-	})
-	for _, r := range results {
-		if r.gain > best.gain {
-			best = r
-		}
+		best.left = dst[:2*k]
 	}
+	searchBufs.Put(buf)
 	return best
+}
+
+// search finds the best split on feature j, given the node's histogram,
+// its totals and parent score, and three stride-long scratch slices; the
+// split's left sums, for more than three outputs, are written to out.
+func (gr *grower) search(hist []float64, j int, total []float64, parent float64, reg bool, vlo, vhi float64, left, right, cum, out []float64) split {
+	k, s := gr.k, gr.stride()
+	base := gr.b.off[j] * s
+	h := hist[base : base+gr.b.nb[j]*s]
+	switch {
+	case gr.b.cat != nil && gr.b.cat[j] > 0:
+		return gr.bestCat(h, j, total, parent)
+	case k == 1 && gr.mono != nil:
+		return gr.best1Bounded(h, j, total, vlo, vhi)
+	case k == 1 && reg:
+		return gr.best1Reg(h, j, total, parent)
+	case k == 1:
+		return gr.best1(h, j, total, parent)
+	case k == 3 && !reg:
+		return gr.best3(h, j, total, parent)
+	}
+	return gr.bestK(h, j, total, parent, left, right, cum, out)
+}
+
+// A searchBuf is scratch for best, pooled so that finding a split
+// allocates nothing once the pool is warm.
+type searchBuf struct {
+	f, o   []float64
+	splits []split
+}
+
+var searchBufs = sync.Pool{New: func() any { return new(searchBuf) }}
+
+func (b *searchBuf) floats(n int) []float64 {
+	if cap(b.f) < n {
+		b.f = make([]float64, n)
+	}
+	return b.f[:n]
+}
+
+func (b *searchBuf) outs(n int) []float64 {
+	if cap(b.o) < n {
+		b.o = make([]float64, n)
+	}
+	return b.o[:n]
+}
+
+func (b *searchBuf) results(n int) []split {
+	if cap(b.splits) < n {
+		b.splits = make([]split, n)
+	}
+	return b.splits[:n]
 }
 
 // partition reorders rows so those that sp sends left come first, and
@@ -760,6 +847,13 @@ func (gr *grower) partition(rows []int32, sp split) int {
 	if len(rows) < 2*grain || gr.workers == 1 {
 		return partitionSerial(gr.b, rows, sp)
 	}
+	return gr.partitionParallel(rows, sp, grain)
+}
+
+// partitionParallel is partition for rows enough to share among the
+// workers, apart so that the goroutines' hold on sp moves it to the heap
+// only here.
+func (gr *grower) partitionParallel(rows []int32, sp split, grain int) int {
 	// Each goroutine partitions its run of rows in place, then the runs'
 	// left and right parts are copied together, lefts first.
 	work := gr.workers
@@ -865,13 +959,13 @@ func (gr *grower) release(h []float64) {
 // bestK is best's search of one feature for more than one output, given
 // the feature's bins h, a stride of sums each, and three stride-long
 // scratch slices.
-func (gr *grower) bestK(h []float64, j int, total []float64, parent float64, left, right, cum []float64) split {
+func (gr *grower) bestK(h []float64, j int, total []float64, parent float64, left, right, cum, out []float64) split {
 	k, s, cfg := gr.k, gr.stride(), gr.cfg
 	l2, minLeaf, minWeight := cfg.l2, float64(cfg.minLeaf), cfg.minWeight
 	miss := h[:s:s]
 	clear(cum)
 	best := split{feature: j}
-	var bestLeft []float64
+	found := false
 	try := func(bin int, missLeft bool) {
 		for i := range s {
 			left[i] = cum[i]
@@ -903,7 +997,8 @@ func (gr *grower) bestK(h []float64, j int, total []float64, parent float64, lef
 		}
 		if g := sl + sr - parent; g > best.gain {
 			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft}
-			bestLeft = append(bestLeft[:0], left[:2*k]...)
+			copy(out, left[:2*k])
+			found = true
 		}
 	}
 	for bin := 1; bin < len(h)/s-1; bin++ {
@@ -923,7 +1018,9 @@ func (gr *grower) bestK(h []float64, j int, total []float64, parent float64, lef
 			try(bin, cum[2*k] >= total[2*k]-cum[2*k])
 		}
 	}
-	best.left = bestLeft
+	if found {
+		best.left = out[:2*k]
+	}
 	return best
 }
 
@@ -967,7 +1064,7 @@ func (gr *grower) best3(h []float64, j int, total []float64, parent float64) spl
 		}
 	}
 	if best.gain > 0 {
-		best.left = []float64{b0, b1, b2, b3, b4, b5}
+		best.l = [6]float64{b0, b1, b2, b3, b4, b5}
 	}
 	return best
 }
@@ -987,7 +1084,7 @@ func (gr *grower) best1(h []float64, j int, total []float64, parent float64) spl
 			return
 		}
 		if g := lg*lg/(lh+l2) + rg*rg/(rh+l2) - parent; g > best.gain {
-			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft, left: []float64{lg, lh}}
+			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft, l: [6]float64{lg, lh}}
 		}
 	}
 	for bin := 1; bin < len(h)/4-1; bin++ {
@@ -1045,7 +1142,7 @@ func (gr *grower) best1Reg(h []float64, j int, total []float64, parent float64) 
 			return
 		}
 		if g := side(lg, lh) + side(rg, rh) - parent; g > best.gain {
-			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft, left: []float64{lg, lh}}
+			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft, l: [6]float64{lg, lh}}
 		}
 	}
 	for bin := 1; bin < len(h)/4-1; bin++ {
@@ -1101,7 +1198,7 @@ func (gr *grower) best1Bounded(h []float64, j int, total []float64, vlo, vhi flo
 			return
 		}
 		if g := score(lg, lh, wl) + score(rg, rh, wr) - parent; g > best.gain {
-			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft, left: []float64{lg, lh}, wl: wl, wr: wr}
+			best = split{gain: g, feature: j, bin: bin, missLeft: missLeft, l: [6]float64{lg, lh}, wl: wl, wr: wr}
 		}
 	}
 	for bin := 1; bin < len(h)/4-1; bin++ {

@@ -22,6 +22,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -270,5 +271,28 @@ func TestFlatPredict(t *testing.T) {
 				t.Fatalf("row %d: %v alone, %v in a batch", i, one, all[i*per:(i+1)*per])
 			}
 		}
+	}
+}
+
+// A small file that claims many classes and many nodes is refused before
+// its nodes' values are allocated: 5000 leaves of 65536 classes would be
+// more than a gigabyte.
+func TestLoadXGBoostRefusesHugeValues(t *testing.T) {
+	const n = 5000
+	list := func(v string) string { return "[" + strings.Repeat(v+",", n-1) + v + "]" }
+	doc := `{"learner": {"learner_model_param": {"num_feature": "1", "num_class": "65536", "base_score": "0.5"},
+	  "objective": {"name": "multi:softprob"},
+	  "gradient_booster": {"name": "gbtree", "model": {"tree_info": [0], "trees": [{"left_children": ` + list("-1") +
+		`, "right_children": ` + list("-1") + `, "split_indices": ` + list("0") + `, "split_conditions": ` + list("0") +
+		`, "default_left": ` + list("0") + `}]}}}}`
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := LoadXGBoost(strings.NewReader(doc))
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrXGBoost) {
+		t.Fatalf("err %v, want ErrXGBoost", err)
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 64<<20 {
+		t.Errorf("refusing the model allocated %d MiB", grew>>20)
 	}
 }

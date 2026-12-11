@@ -300,8 +300,23 @@ func (t *Tensor) Shape() []int {
 	return slices.Clone(t.node.Shape)
 }
 
+// AppendShape appends t's dimensions to dst and returns the result, or
+// dst if t failed. It is Shape without an allocation of its own when dst
+// has room, for code that reads shapes on a hot path.
+func (t *Tensor) AppendShape(dst []int) []int {
+	if firstErr(t) != nil {
+		return dst
+	}
+	return append(dst, t.node.Shape...)
+}
+
 // Rank returns the number of dimensions, or 0 if t failed.
-func (t *Tensor) Rank() int { return len(t.Shape()) }
+func (t *Tensor) Rank() int {
+	if firstErr(t) != nil {
+		return 0
+	}
+	return len(t.node.Shape)
+}
 
 // Size returns the number of elements, or 0 if t failed.
 func (t *Tensor) Size() int {
