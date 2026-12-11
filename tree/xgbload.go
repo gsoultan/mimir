@@ -159,6 +159,7 @@ func xgbModel(doc any) (*Model, error) {
 	}
 	gain := make([]float64, features)
 	m.Trees = make([]Tree, len(trees))
+	budget := xgbMaxValues
 	for i, tv := range trees {
 		group := int(info[i])
 		if group < 0 || group >= k {
@@ -168,7 +169,7 @@ func xgbModel(doc any) (*Model, error) {
 		if drop != nil {
 			w = float32(drop[i])
 		}
-		if err := xgbTree(&m.Trees[i], tv, features, k, group, w, gain); err != nil {
+		if err := xgbTree(&m.Trees[i], tv, features, k, group, w, gain, &budget); err != nil {
 			return nil, bad("tree %d: %v", i, err)
 		}
 	}
@@ -179,7 +180,7 @@ func xgbModel(doc any) (*Model, error) {
 // xgbTree reads XGBoost tree tv into t, whose leaves hold k values: the
 // tree's answer, times w, for output group and 0 for the others. It adds
 // each split's loss change to gain, by feature.
-func xgbTree(t *Tree, tv any, features, k, group int, w float32, gain []float64) error {
+func xgbTree(t *Tree, tv any, features, k, group int, w float32, gain []float64, budget *int) error {
 	if n, _ := intOf(field(field(tv, "tree_param"), "size_leaf_vector")); n > 1 {
 		return fmt.Errorf("leaves of %d values", n)
 	}
@@ -195,6 +196,13 @@ func xgbTree(t *Tree, tv any, features, k, group int, w float32, gain []float64)
 	if n == 0 || len(right) != n || len(feat) != n || len(cond) != n || len(defLeft) != n {
 		return fmt.Errorf("nodes of unequal lists")
 	}
+	// Each node holds k values, so a small file of many classes could
+	// claim more memory than any machine has: the model's values are
+	// held to xgbMaxValues in all.
+	if n > *budget/k {
+		return fmt.Errorf("%d nodes of %d values: the model holds more than %d values", n, k, xgbMaxValues)
+	}
+	*budget -= n * k
 	types, _ := ints(field(tv, "split_type"))
 	loss, _ := floats(field(tv, "loss_changes"))
 	// The categories that a category split sends right, by node.
@@ -379,6 +387,11 @@ type ubjReader struct {
 // ubjMaxLen bounds a string or array length, so a corrupt length cannot
 // ask for more memory than a model could hold.
 const ubjMaxLen = 1 << 31
+
+// xgbMaxValues bounds the leaf values, nodes times outputs over every
+// tree, of a model LoadXGBoost reads: 1 GiB of float32s, far above any
+// real model's, but below what a crafted file could make it allocate.
+const xgbMaxValues = 1 << 28
 
 func (u *ubjReader) byte() (byte, error) { return u.r.ReadByte() }
 
