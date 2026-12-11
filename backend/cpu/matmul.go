@@ -154,10 +154,26 @@ func summed(k *backend.Kernel) (vx, vy backend.View, sums int) {
 func batchOffsets(batch []int, v backend.View) []int {
 	n, _ := backend.NumElements(batch)
 	offs := make([]int, n)
-	c := newCursor(batch, []backend.View{{Shape: batch, Strides: v.Strides[:len(batch)], Offset: v.Offset}}, 0)
+	// An odometer over batch, on the stack for the ranks seen in practice.
+	var small [8]int
+	idx := small[:0]
+	if len(batch) > len(small) {
+		idx = make([]int, 0, len(batch))
+	}
+	idx = idx[:len(batch)]
+	strides := v.Strides[:len(batch)]
+	off := v.Offset
 	for i := range offs {
-		offs[i] = c.offs[0]
-		c.next()
+		offs[i] = off
+		for d := len(batch) - 1; d >= 0; d-- {
+			idx[d]++
+			off += strides[d]
+			if idx[d] < batch[d] {
+				break
+			}
+			off -= strides[d] * batch[d]
+			idx[d] = 0
+		}
 	}
 	return offs
 }

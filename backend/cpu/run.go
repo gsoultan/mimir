@@ -66,6 +66,7 @@ func (b *Backend) run(ctx context.Context, k *backend.Kernel, outs []backend.Buf
 		if err != nil {
 			return err
 		}
+		defer epi.release()
 		switch k.DType {
 		case backend.Float32:
 			return runMatMul[float32](ctx, b, k, out, ins, epi)

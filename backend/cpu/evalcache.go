@@ -55,6 +55,50 @@ type kept struct {
 	dtypes []backend.DType
 	alias  []int
 	outs   []backend.DType
+	// free holds bound copies of e that their runs have released, so that
+	// a replayed kernel binds its buffers without allocating.
+	free sync.Pool
+}
+
+// bound is a copy of a kept evaluator bound to a run's buffers, with the
+// storage of its slices, kept between runs.
+type bound struct {
+	from *kept
+	e    evaluator
+	p    program
+	// steps holds the program's steps when this run's constants differ
+	// from the kept program's.
+	steps     []step
+	inF, outF [][]float32
+	inI, outI [][]int32
+	inH, outH [][]uint16
+	fn        func(lo, hi int) error
+}
+
+// release gives e back to the evaluator it was bound from, if it is such
+// a copy, once its run is done with it: e must not be used after. It
+// drops e's hold on the run's buffers. A nil e does nothing.
+func (e *evaluator) release() {
+	if e == nil || e.home == nil {
+		return
+	}
+	b := e.home
+	clear(b.inF)
+	clear(b.inI)
+	clear(b.inH)
+	clear(b.outF)
+	clear(b.outI)
+	clear(b.outH)
+	b.e, b.p = evaluator{}, program{}
+	b.from.free.Put(b)
+}
+
+// clearGrow returns s with length n and every element zero, reusing its
+// storage when large enough.
+func clearGrow[E any](s []E, n int) []E {
+	s = grow(s, n)
+	clear(s)
+	return s
 }
 
 var evals sync.Map // evalKey → *kept
@@ -63,14 +107,14 @@ var evals sync.Map // evalKey → *kept
 // made the last time k ran when it still fits.
 func cachedEvaluator(k *backend.Kernel, kind uint8, shape []int, views []backend.View, prog []backend.Instr, stores []int, outs, ins []backend.Buffer) (*evaluator, error) {
 	key := evalKey{weak.Make(k), kind}
+	if v, ok := evals.Load(key); ok {
+		if c := v.(*kept); c.fits(shape, views, prog, stores, outs, ins, nil) {
+			return c.bind(prog, outs, ins)
+		}
+	}
 	alias := make([]int, len(ins))
 	for i, in := range ins {
 		alias[i] = slices.Index(outs, in)
-	}
-	if v, ok := evals.Load(key); ok {
-		if c := v.(*kept); c.fits(shape, views, prog, stores, outs, ins, alias) {
-			return c.bind(prog, outs, ins)
-		}
 	}
 	e, err := newEvaluator(shape, views, prog, stores, outs, ins)
 	if err != nil || e == nil {
@@ -90,11 +134,23 @@ func cachedEvaluator(k *backend.Kernel, kind uint8, shape []int, views []backend
 }
 
 // fits reports whether c was made from what the arguments hold, but for
-// buffers and constants.
+// buffers and constants. alias, if not nil, holds where each of ins is
+// among outs, or -1; if nil, fits finds it.
 func (c *kept) fits(shape []int, views []backend.View, prog []backend.Instr, stores []int, outs, ins []backend.Buffer, alias []int) bool {
-	if !slices.Equal(c.shape, shape) || !slices.Equal(c.stores, stores) || !slices.Equal(c.alias, alias) ||
+	if !slices.Equal(c.shape, shape) || !slices.Equal(c.stores, stores) || len(c.alias) != len(ins) ||
 		len(c.views) != len(views) || len(c.prog) != len(prog) || len(c.dtypes) != len(ins) || len(c.outs) != len(outs) {
 		return false
+	}
+	for i, in := range ins {
+		a := -1
+		if alias != nil {
+			a = alias[i]
+		} else {
+			a = slices.Index(outs, in)
+		}
+		if c.alias[i] != a {
+			return false
+		}
 	}
 	for i, v := range views {
 		w := c.views[i]
@@ -123,26 +179,42 @@ func (c *kept) fits(shape []int, views []backend.View, prog []backend.Instr, sto
 
 // bind returns a copy of c's evaluator that computes over outs from ins,
 // with the constants of prog.
+//
+// The copy comes from c's pool of released copies when there is one, and
+// is given back by the evaluator's release once its run is done.
 func (c *kept) bind(prog []backend.Instr, outs, ins []backend.Buffer) (*evaluator, error) {
-	e := *c.e
-	p := *e.p
+	b, _ := c.free.Get().(*bound)
+	if b == nil {
+		b = &bound{from: c}
+		b.fn = func(lo, hi int) error { return b.e.apply(lo, hi) }
+	}
+	b.e = *c.e
+	b.p = *c.e.p
+	b.e.home = b
+	p := &b.p
 	for j, in := range prog {
 		if in.Op == backend.OpConst && p.steps[j].Value != in.Value {
 			if &p.steps[0] == &c.e.p.steps[0] {
-				p.steps = slices.Clone(p.steps)
+				b.steps = append(b.steps[:0], p.steps...)
+				p.steps = b.steps
 			}
 			p.steps[j].Value = in.Value
 		}
 	}
-	if err := p.bindInputs(ins); err != nil {
+	b.inF, b.inI, b.inH = clearGrow(b.inF, len(ins)), clearGrow(b.inI, len(ins)), clearGrow(b.inH, len(ins))
+	p.inF, p.inI, p.inH = b.inF, b.inI, b.inH
+	if err := p.setInputs(ins); err != nil {
+		b.e.release()
 		return nil, err
 	}
-	e.p = &p
-	e.outF, e.outI, e.outH = nil, nil, nil
-	if err := e.bindOutputs(outs); err != nil {
+	b.e.p = p
+	b.e.outF, b.e.outI, b.e.outH = b.outF[:0], b.outI[:0], b.outH[:0]
+	if err := b.e.bindOutputs(outs); err != nil {
+		b.e.release()
 		return nil, err
 	}
-	return &e, nil
+	b.outF, b.outI, b.outH = b.e.outF, b.e.outI, b.e.outH
+	return &b.e, nil
 }
 
 func cloneViews(vs []backend.View) []backend.View {

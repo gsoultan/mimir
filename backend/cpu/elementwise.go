@@ -127,19 +127,30 @@ func floatOnly(op backend.Op) bool {
 	return op.IsSpecial()
 }
 
+// argIndex holds 0, 1, 2, ..., for singleOp's arguments, which nothing
+// writes to.
+var argIndex = [...]int{0, 1, 2, 3, 4, 5, 6, 7}
+
 // singleOp returns the program of a kernel that applies one elementwise op
 // to its inputs, or copies its input for OpContiguous.
 func singleOp(k *backend.Kernel, ins []backend.Buffer) []backend.Instr {
 	prog := make([]backend.Instr, len(ins), len(ins)+1)
-	args := make([]int, len(ins))
+	// The arguments, 0 to len(ins)-1, are shared read-only slices of
+	// argIndex for the few inputs an op takes.
+	args := argIndex[:min(len(ins), len(argIndex))]
+	if len(ins) > len(argIndex) {
+		args = make([]int, len(ins))
+		for i := range args {
+			args[i] = i
+		}
+	}
 	for i, buf := range ins {
-		prog[i] = backend.Instr{Op: backend.OpLoad, DType: buf.DType(), Args: []int{i}}
-		args[i] = i
+		prog[i] = backend.Instr{Op: backend.OpLoad, DType: buf.DType(), Args: args[i : i+1 : i+1]}
 	}
 	if k.Op == backend.OpContiguous {
 		return prog
 	}
-	return append(prog, backend.Instr{Op: k.Op, DType: k.DType, Args: args})
+	return append(prog, backend.Instr{Op: k.Op, DType: k.DType, Args: args[:len(ins):len(ins)]})
 }
 
 // compile checks prog and stores against its inputs and output dtype and
@@ -328,12 +339,19 @@ func runProgram(ctx context.Context, b *Backend, k *backend.Kernel, prog []backe
 	if err != nil || e == nil {
 		return err
 	}
+	defer e.release()
 	total, _ := backend.NumElements(k.Shape)
-	return b.parallelFor(ctx, total, programGrain(prog), func(lo, hi int) error {
-		s := scratchPool.Get().(*scratch)
-		defer scratchPool.Put(s)
-		return e.run(s, lo, hi)
-	})
+	return b.parallelFor(ctx, total, programGrain(prog), e.chunk())
+}
+
+// chunk returns a function that computes elements [lo, hi) of e with
+// pooled scratch memory. A pooled evaluator keeps the one it made before,
+// so a replayed kernel makes none.
+func (e *evaluator) chunk() func(lo, hi int) error {
+	if e.home != nil {
+		return e.home.fn
+	}
+	return func(lo, hi int) error { return e.apply(lo, hi) }
 }
 
 // programGrain returns the fewest elements of prog worth a goroutine:
@@ -366,6 +384,9 @@ type evaluator struct {
 	outF    [][]float32    // the outputs, in their dtype
 	outI    [][]int32
 	outH    [][]uint16 // the bits of half outputs
+	// home, when not nil, is the pooled copy of a kept evaluator that
+	// this one is, which release gives back.
+	home *bound
 
 	// Wide tiles span rows. An input read at one stride across the index
 	// space starts at base; the others are gathered, block by block, from
@@ -452,6 +473,12 @@ func newEvaluator(shape []int, views []backend.View, prog []backend.Instr, store
 // bindInputs makes p read ins.
 func (p *program) bindInputs(ins []backend.Buffer) error {
 	p.inF, p.inI, p.inH = make([][]float32, len(ins)), make([][]int32, len(ins)), make([][]uint16, len(ins))
+	return p.setInputs(ins)
+}
+
+// setInputs makes p read ins, into p.inF, p.inI and p.inH, which are as
+// long as ins and hold nil.
+func (p *program) setInputs(ins []backend.Buffer) error {
 	for i, buf := range ins {
 		switch buf := buf.(type) {
 		case *buffer[float32]:
@@ -938,9 +965,17 @@ func binaryLane[T number](op backend.Op, dst *lane[T], buf []T, x, y lane[T]) er
 	var err error
 	switch {
 	case x.vec == nil && y.vec == nil:
-		var r, a, b [1]T
+		// The vector routines take slices, which would move arrays of
+		// one here to the heap: borrow the instruction's slot, which a
+		// scalar result leaves unused.
+		var r, a, b []T
+		if len(buf) >= 3 {
+			r, a, b = buf[0:1:1], buf[1:2:2], buf[2:3:3]
+		} else {
+			r, a, b = make([]T, 1), make([]T, 1), make([]T, 1)
+		}
 		a[0], b[0] = x.s, y.s
-		err = binaryVV(op, r[:], a[:], b[:])
+		err = binaryVV(op, r, a, b)
 		*dst = lane[T]{s: r[0]}
 		return err
 	case x.vec == nil:

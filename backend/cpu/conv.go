@@ -74,6 +74,7 @@ func runConv(ctx context.Context, b *Backend, k *backend.Kernel, outs, ins []bac
 		if err != nil {
 			return err
 		}
+		defer epi.release()
 		return b.directForward(ctx, dc, x, k.In[0], a, out, epi)
 	}
 	rows, cols := c.Rows(), c.Cols()
@@ -98,6 +99,7 @@ func runConv(ctx context.Context, b *Backend, k *backend.Kernel, outs, ins []bac
 		if err != nil {
 			return err
 		}
+		defer epi.release()
 		mm := &backend.Kernel{Op: backend.OpMatMul, DType: backend.Float32, Shape: k.Shape, In: []backend.View{k.In[0], windows}}
 		return matmul(ctx, b, mm, out, a, win, epi)
 	case backend.OpConvWeight:
@@ -170,6 +172,7 @@ func runWinograd(ctx context.Context, b *Backend, k *backend.Kernel, c backend.C
 		if err != nil {
 			return err
 		}
+		defer epi.release()
 		// In[0] is the weights [N, G, M, C*9].
 		s1, s2, s3 := va.Strides[1], va.Strides[2], va.Strides[3]
 		w := winoFilters{data: a, off: va.Offset, sg: s1, so: s2, si: 9 * s3, sh: 3 * s3, sw: s3}

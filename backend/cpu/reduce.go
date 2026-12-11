@@ -48,8 +48,11 @@ const rowChunk = 1024
 const shortRun = 16
 
 func planReduction(v backend.View, axes []int) reduction {
-	kept := backend.View{Offset: v.Offset}
-	var red backend.View
+	// kept and red are only read by Coalesce, so their dimensions can
+	// live on the stack for the ranks seen in practice.
+	var buf [4][8]int
+	kept := backend.View{Offset: v.Offset, Shape: buf[0][:0], Strides: buf[1][:0]}
+	red := backend.View{Shape: buf[2][:0], Strides: buf[3][:0]}
 	last := -1 // innermost dimension with more than one element
 	for d, n := range v.Shape {
 		if slices.Contains(axes, d) {
