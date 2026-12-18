@@ -15,10 +15,13 @@
 package tree
 
 import (
+	"context"
 	"math"
 	"math/rand/v2"
 	"reflect"
 	"testing"
+
+	"github.com/gsoultan/mimir/tabular"
 )
 
 // TestAddRowsMatchesGo checks the histogram kernels against the Go loop
@@ -106,5 +109,41 @@ func TestLevelsGrowWhatNodeGrows(t *testing.T) {
 				t.Fatalf("k=%d: row %d ends in a leaf of %v level by level, %v node by node", k, i, c, a)
 			}
 		}
+	}
+}
+
+// TestDeepLevelsDepthFirst checks that a forest of deep trees grown one
+// node at a time, once a level would hold too many histograms, answers
+// as one grown a level at a time does.
+func TestDeepLevelsDepthFirst(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	n, f := 4000, 6
+	d := tabular.Data{X: make([]float32, n*f), Y: make([]float32, n), Features: f}
+	for i := range n {
+		var y float32
+		for j := range f {
+			v := float32(r.IntN(40))
+			d.X[i*f+j] = v
+			y += v * float32(j)
+		}
+		d.Y[i] = y + float32(r.NormFloat64())
+	}
+	grow := func() []float32 {
+		m, err := RandomForest(context.Background(), d, tabular.Regression, Trees(3), Workers(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Predict(d.X)
+	}
+	levels := grow()
+	defer func(b int) { levelBytes = b }(levelBytes)
+	levelBytes = 1
+	first := grow()
+	var worst float64
+	for i := range levels {
+		worst = math.Max(worst, math.Abs(float64(levels[i]-first[i])))
+	}
+	if worst > 1e-3 {
+		t.Fatalf("answers differ by up to %v", worst)
 	}
 }

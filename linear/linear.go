@@ -165,45 +165,76 @@ func options(task tabular.Task, d tabular.Data, l2 float64, opts []Option) (*con
 	return c, nil
 }
 
-// standard holds a table's features standardized, column by column.
+// standard holds a table's features standardized: their means and
+// spreads, and, once filled, the features themselves column by column.
 type standard struct {
 	n, f      int
-	cols      []float32 // cols[j*n+i] is row i's feature j, standardized
+	cols      []float32 // cols[j*n+i] is row i's feature j, standardized; nil until filled
 	mean, std []float64 // std is 0 for a constant feature
 }
 
+// standardize returns d's features standardized, column by column.
 func standardize(d tabular.Data) *standard {
+	s := moments(d)
+	s.fill(d)
+	return s
+}
+
+// moments returns d's features' means and spreads, read row by row,
+// without the features themselves. A missing (NaN) cell is left out of
+// its feature's mean and counts as the mean in its spread.
+func moments(d tabular.Data) *standard {
 	n, f := d.Rows(), d.Features
-	s := &standard{n: n, f: f, cols: make([]float32, n*f), mean: make([]float64, f), std: make([]float64, f)}
-	for j := range f {
-		var sum, sq, cnt float64
-		for i := range n {
-			if v := float64(d.X[i*f+j]); v == v {
-				sum += v
-				cnt++
-			}
-		}
-		if cnt > 0 {
-			s.mean[j] = sum / cnt
-		}
-		for i := range n {
-			if v := float64(d.X[i*f+j]); v == v {
-				sq += (v - s.mean[j]) * (v - s.mean[j])
-			}
-		}
-		s.std[j] = math.Sqrt(sq / float64(n))
-		if s.std[j] < 1e-12*math.Max(1, math.Abs(s.mean[j])) {
-			s.std[j] = 0
-			continue
-		}
-		col := s.cols[j*n : (j+1)*n]
-		for i := range n {
-			if v := float64(d.X[i*f+j]); v == v {
-				col[i] = float32((v - s.mean[j]) / s.std[j])
+	s := &standard{n: n, f: f, mean: make([]float64, f), std: make([]float64, f)}
+	cnt := make([]float64, f)
+	for i := range n {
+		for j, x := range d.X[i*f : (i+1)*f] {
+			if v := float64(x); v == v {
+				s.mean[j] += v
+				cnt[j]++
 			}
 		}
 	}
+	for j := range f {
+		if cnt[j] > 0 {
+			s.mean[j] /= cnt[j]
+		}
+	}
+	sq := make([]float64, f)
+	for i := range n {
+		for j, x := range d.X[i*f : (i+1)*f] {
+			if v := float64(x); v == v {
+				sq[j] += (v - s.mean[j]) * (v - s.mean[j])
+			}
+		}
+	}
+	for j := range f {
+		s.std[j] = math.Sqrt(sq[j] / float64(n))
+		if s.std[j] < 1e-12*math.Max(1, math.Abs(s.mean[j])) {
+			s.std[j] = 0
+		}
+	}
 	return s
+}
+
+// at is row i's feature j of d, standardized: 0 for a missing cell or a
+// constant feature.
+func (s *standard) at(x float32, j int) float32 {
+	if v := float64(x); v == v && s.std[j] != 0 {
+		return float32((v - s.mean[j]) / s.std[j])
+	}
+	return 0
+}
+
+// fill standardizes d's features into cols.
+func (s *standard) fill(d tabular.Data) {
+	n, f := s.n, s.f
+	s.cols = make([]float32, n*f)
+	for i := range n {
+		for j, x := range d.X[i*f : (i+1)*f] {
+			s.cols[j*n+i] = s.at(x, j)
+		}
+	}
 }
 
 // model turns standardized weights w, k outputs of f, and biases b into a

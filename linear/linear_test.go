@@ -254,3 +254,60 @@ func TestBadInput(t *testing.T) {
 		t.Errorf("fractional class: error %v", err)
 	}
 }
+
+// TestRegressionGram checks that coordinate descent worked from the
+// features' products takes the same steps as over the rows.
+func TestRegressionGram(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	n, f := 3000, 12
+	d := tabular.Data{X: make([]float32, n*f), Y: make([]float32, n), Features: f}
+	for i := range n {
+		var y float64
+		for j := range f {
+			v := r.NormFloat64()
+			if j == 5 {
+				v = float64(d.X[i*f+4]) + 0.1*r.NormFloat64() // nearly a copy
+			}
+			if j == 7 && i%9 == 0 {
+				v = math.NaN() // a missing cell
+			}
+			if j == 9 {
+				v = 2 // the same everywhere
+			}
+			d.X[i*f+j] = float32(v)
+			if !math.IsNaN(v) {
+				y += float64(j%4) * v
+			}
+		}
+		d.Y[i] = float32(y + r.NormFloat64())
+	}
+	for _, opts := range [][]Option{nil, {L2(0.5)}, {L1(0.05)}, {L1(0.02), L2(0.1)}} {
+		c, err := options(tabular.Regression, d, 0, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := standardize(d)
+		var ymean float64
+		for _, y := range d.Y {
+			ymean += float64(y)
+		}
+		ymean /= float64(n)
+		if !useGram(n, f) {
+			t.Fatal("expected the products to be used")
+		}
+		rows, _, err := regressionRows(context.Background(), s, d.Y, ymean, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.workers = 3
+		prods, _, err := regressionGram(context.Background(), moments(d), d, ymean, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j := range f {
+			if math.Abs(rows[j]-prods[j]) > 1e-6*math.Max(1, math.Abs(rows[j])) {
+				t.Fatalf("%v: weight %d is %v from the rows, %v from the products", opts, j, rows[j], prods[j])
+			}
+		}
+	}
+}
