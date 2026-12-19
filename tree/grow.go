@@ -72,6 +72,13 @@ type grower struct {
 	offs    []int
 	featBuf []int
 	parts   [][]float64
+	// sh, when on, shares the tree's sums with a Group: every member
+	// grows the same tree from all the members' rows. colRng then draws
+	// the features to split on, the same on every member, and counts
+	// holds the level's nodes' rows on all of them.
+	sh     *shared
+	colRng *rand.Rand
+	counts []float64
 }
 
 // floats returns n zeroed float64s that stay the grower's for as long as
@@ -139,7 +146,11 @@ func (gr *grower) draw(feats []int, frac float64) []int {
 		return feats
 	}
 	d := slices.Clone(feats)
-	gr.rng.Shuffle(len(d), func(a, b int) { d[a], d[b] = d[b], d[a] })
+	rng := gr.rng
+	if gr.colRng != nil {
+		rng = gr.colRng
+	}
+	rng.Shuffle(len(d), func(a, b int) { d[a], d[b] = d[b], d[a] })
 	return d[:max(1, int(math.Round(frac*float64(len(d)))))]
 }
 
@@ -183,9 +194,10 @@ func (gr *grower) grow(rows []int32) Tree {
 			sums[k+j] += float64(gr.gh[int(r)*sz+k+j])
 		}
 	}
+	gr.sh.sum(sums)
 	gr.bounds = gr.bounds[:0]
 	inf := math.Inf(1)
-	if gr.perNode == 0 {
+	if gr.perNode == 0 || gr.sh.on() {
 		gr.levels(rows, sums)
 	} else {
 		gr.node(rows, nil, sums, 0, -inf, inf)
@@ -284,12 +296,22 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 	inf := math.Inf(1)
 	level := []levelNode{{lo: 0, hi: len(rows), id: gr.newNode(sums, -inf, inf), sums: sums, vlo: -inf, vhi: inf}}
 	for depth := 0; len(level) > 0; depth++ {
+		if gr.sh.failed() {
+			return // the group failed: the run ends with its error
+		}
+		// Each node's rows: this member's, or every member's in a group.
+		gr.counts = gr.counts[:0]
+		for i := range level {
+			gr.counts = append(gr.counts, float64(level[i].hi-level[i].lo))
+		}
+		gr.sh.sum(gr.counts)
+		count := func(i int) int { return int(math.Round(gr.counts[i])) }
 		// The nodes that may split.
 		var open []int
 		isOpen := make([]bool, len(level))
 		for i := range level {
 			n := &level[i]
-			if depth >= cfg.maxDepth || n.hi-n.lo < 2*cfg.minLeaf {
+			if depth >= cfg.maxDepth || count(i) < 2*cfg.minLeaf {
 				gr.leaf(rows[n.lo:n.hi], n.id)
 				continue
 			}
@@ -300,7 +322,7 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 		// once, which for deep trees, such as a forest's, is more memory
 		// than the table itself: they are grown one at a time instead,
 		// depth first, holding a histogram per depth.
-		if len(open) > 1 && len(open)*gr.b.total*gr.stride()*8 > levelBytes {
+		if len(open) > 1 && len(open)*gr.b.total*gr.stride()*8 > levelBytes && !gr.sh.on() {
 			for i := range level {
 				if n := &level[i]; n.parent != nil && i < n.sibling {
 					gr.release(n.parent)
@@ -322,12 +344,13 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 				need = append(need, i)
 				continue
 			}
-			mine, theirs := n.hi-n.lo, level[n.sibling].hi-level[n.sibling].lo
+			mine, theirs := count(i), count(n.sibling)
 			if mine < theirs || (mine == theirs && i < n.sibling) {
 				need = append(need, i)
 			}
 		}
 		gr.levelHistograms(rows, level, need)
+		gr.shareHistograms(level, need)
 		taken := make([]bool, len(level))
 		var derive []int
 		for _, i := range open {
@@ -381,7 +404,7 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 				if nodeFeats != nil {
 					feats = nodeFeats[open[oi]]
 				}
-				n.sp = gr.best(n.hist, feats, n.sums, n.hi-n.lo, inner, n.vlo, n.vhi, lefts[2*k*oi:2*k*(oi+1):2*k*(oi+1)])
+				n.sp = gr.best(n.hist, feats, n.sums, count(open[oi]), inner, n.vlo, n.vhi, lefts[2*k*oi:2*k*(oi+1):2*k*(oi+1)])
 			}
 		})
 		var split []int
@@ -418,6 +441,24 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 			level[i].hist = nil
 		}
 		level = next
+	}
+}
+
+// shareHistograms adds up the histograms of the nodes need of level
+// across the group, in one sum: each member summed its own rows'. The
+// others' are then their parent's, already shared, less their sibling's.
+func (gr *grower) shareHistograms(level []levelNode, need []int) {
+	if !gr.sh.on() || len(need) == 0 {
+		return
+	}
+	size := len(level[need[0]].hist)
+	all := make([]float64, 0, size*len(need))
+	for _, i := range need {
+		all = append(all, level[i].hist...)
+	}
+	gr.sh.sum(all)
+	for x, i := range need {
+		copy(level[i].hist, all[x*size:(x+1)*size])
 	}
 }
 
@@ -532,6 +573,9 @@ func (gr *grower) levelHistograms(rows []int32, level []levelNode, need []int) {
 	for ni, i := range need {
 		n := &level[i]
 		n.hist = gr.allocDirty()
+		if n.lo == n.hi {
+			clear(n.hist) // none of a group's node's rows are this member's
+		}
 		for lo := n.lo; lo < n.hi; {
 			w := at / step
 			hi := min(n.hi, lo+(w+1)*step-at)

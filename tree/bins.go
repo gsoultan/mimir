@@ -42,8 +42,14 @@ const sampleRows = 200_000
 
 // bin sorts d's features into at most maxBins bins of values each.
 func bin(d tabular.Data, cat []int, maxBins int, rng *rand.Rand, workers int) *binned {
+	return binWith(d, cat, binEdges(d, cat, maxBins, rng, workers), workers)
+}
+
+// binEdges returns the edges of each amount feature of d's bins, from
+// the quantiles of at most sampleRows of its rows; a category's are nil.
+func binEdges(d tabular.Data, cat []int, maxBins int, rng *rand.Rand, workers int) [][]float32 {
 	n, f := d.Rows(), d.Features
-	b := &binned{n: n, f: f, bins: make([]uint8, n*f), edges: make([][]float32, f), nb: make([]int, f), off: make([]int, f), cat: cat}
+	out := make([][]float32, f)
 	sample := make([]int, 0, min(n, sampleRows))
 	if n <= sampleRows {
 		for i := range n {
@@ -66,9 +72,16 @@ func bin(d tabular.Data, cat []int, maxBins int, rng *rand.Rand, workers int) *b
 					vals = append(vals, v)
 				}
 			}
-			b.edges[j] = edges(vals, maxBins)
+			out[j] = edges(vals, maxBins)
 		}
 	})
+	return out
+}
+
+// binWith sorts d's features into the bins whose edges are e.
+func binWith(d tabular.Data, cat []int, e [][]float32, workers int) *binned {
+	n, f := d.Rows(), d.Features
+	b := &binned{n: n, f: f, bins: make([]uint8, n*f), edges: e, nb: make([]int, f), off: make([]int, f), cat: cat}
 	parallel(n, workers, 1024, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			for j, v := range d.X[i*f : (i+1)*f] {

@@ -52,6 +52,10 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 	if err := c.loss.checkAnswers(d.Y); err != nil {
 		return nil, err
 	}
+	if err := c.checkShared(); err != nil {
+		return nil, err
+	}
+	sh := &shared{g: c.group, ctx: ctx}
 	d, cats, err := coded(d, c.cats)
 	if err != nil {
 		return nil, err
@@ -72,7 +76,7 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 		m.Link = Exp
 	}
 	if task == tabular.Classification {
-		m.Classes = c.numClasses(d)
+		m.Classes = sh.classes(c.numClasses(d))
 		if c.val != nil {
 			for _, y := range c.val.Y {
 				if int(y) >= m.Classes {
@@ -86,10 +90,8 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 		}
 	}
 	k := m.Outputs
-	if c.loss.Name != "" {
-		m.Base = []float32{objBase(c.loss, d.Y)}
-	} else {
-		m.Base = base(m, d.Y)
+	if m.Base, err = sh.base(m, c.loss, d.Y); err != nil {
+		return nil, err
 	}
 	if c.posWeight != 1 && m.Link != Sigmoid {
 		return nil, fmt.Errorf("tree: positive class weight for a model of %d classes: %w", m.Classes, tensor.ErrShape)
@@ -99,9 +101,22 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 		return nil, fmt.Errorf("tree: monotone rules for a model of %d classes: %w", m.Classes, tensor.ErrShape)
 	}
 
-	b := bin(d, cats, c.bins, rng, c.workers)
+	var b *binned
+	if sh.on() {
+		// Every member bins alike, by member 0's edges.
+		b = binWith(d, cats, sh.shareEdges(binEdges(d, cats, c.bins, rng, c.workers)), c.workers)
+	} else {
+		b = bin(d, cats, c.bins, rng, c.workers)
+	}
 	gr := &grower{b: b, k: k, rng: rng, workers: c.workers, cfg: c, gain: make([]float64, f), mono: mono,
-		l1: c.l1, maxDelta: c.maxDelta, colLevel: c.colLevel, colNode: c.colNode}
+		l1: c.l1, maxDelta: c.maxDelta, colLevel: c.colLevel, colNode: c.colNode, sh: sh}
+	colRng := rng
+	if sh.on() {
+		// The features to split on are drawn alike on every member; the
+		// rows each draws are its own.
+		colRng = rand.New(rand.NewPCG(c.seed, 0x636f6c73))
+		gr.colRng = colRng
+	}
 	sz := gr.stride()
 	gr.gh = interleave(make([]float32, n*k), make([]float32, n*k), k, sz)
 	if c.subsample == 1 {
@@ -148,11 +163,14 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 		}
 		gr.feats = feats
 		if c.colsample < 1 {
-			rng.Shuffle(nf, func(a, b int) { feats[a], feats[b] = feats[b], feats[a] })
+			colRng.Shuffle(nf, func(a, b int) { feats[a], feats[b] = feats[b], feats[a] })
 			gr.feats = feats[:max(1, int(math.Round(c.colsample*float64(nf))))]
 		}
 		before := append([]float64(nil), gr.gain...)
 		t := gr.grow(rows)
+		if sh.err != nil {
+			return nil, sh.err
+		}
 		if c.loss.Name == "quantile" {
 			leafOf := func(r int32) int32 { return t.leaf(d.Row(int(r))) }
 			if gr.leafOf != nil {
@@ -192,10 +210,18 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 		}
 		add(m, &t, c.val.X, vraw, c.workers)
 		l := 0.0
-		if c.loss.Name != "" {
+		switch {
+		case c.val.Rows() == 0:
+			// A member of a group may hold none of the held-out rows.
+		case c.loss.Name != "":
 			l = objLoss(c.loss, vraw, c.val.Y)
-		} else {
+		default:
 			l = logLoss(m, vraw, c.val.Y)
+		}
+		// In a group, every member stops at the same round: the loss is
+		// of every member's held-out rows.
+		if l = sh.meanLoss(l, c.val.Rows()); sh.err != nil {
+			return nil, sh.err
 		}
 		if l < bestLoss-1e-12 {
 			bestLoss, bestRound = l, round
