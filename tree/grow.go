@@ -455,13 +455,14 @@ func (gr *grower) shareHistograms(level []levelNode, need []int) {
 	// stride.
 	sz, used := gr.stride(), 2*gr.k+1
 	bins := len(level[need[0]].hist) / sz
-	all := make([]float64, 0, bins*used*len(need))
+	all := slices.Grow(gr.sh.buf[:0], bins*used*len(need))
 	for _, i := range need {
 		h := level[i].hist
 		for b := range bins {
 			all = append(all, h[b*sz:b*sz+used]...)
 		}
 	}
+	gr.sh.buf = all
 	gr.sh.sum(all)
 	at := 0
 	for _, i := range need {

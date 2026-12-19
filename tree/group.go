@@ -58,6 +58,7 @@ type shared struct {
 	g   Group
 	ctx context.Context
 	err error
+	buf []float64 // reused for every level's histograms
 }
 
 // failed reports whether sharing a sum failed.
