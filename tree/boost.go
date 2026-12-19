@@ -119,9 +119,10 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 	}
 	sz := gr.stride()
 	gr.gh = interleave(make([]float32, n*k), make([]float32, n*k), k, sz)
-	if c.subsample == 1 {
-		gr.leafOf = make([]int32, n)
-	}
+	// Each grown row learns its leaf as the tree grows, so the
+	// predictions move on without walking the tree; only the rows a
+	// subsample left out walk it.
+	gr.leafOf = make([]int32, n)
 	raw := start(m, n)
 	var vraw []float32
 	if c.val != nil {
@@ -167,6 +168,13 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 			gr.feats = feats[:max(1, int(math.Round(c.colsample*float64(nf))))]
 		}
 		before := append([]float64(nil), gr.gain...)
+		if len(rows) < n {
+			parallel(n, c.workers, 65536, func(lo, hi int) {
+				for i := lo; i < hi; i++ {
+					gr.leafOf[i] = -1
+				}
+			})
+		}
 		t := gr.grow(rows)
 		if sh.err != nil {
 			return nil, sh.err
@@ -183,19 +191,21 @@ func GradientBoosting(ctx context.Context, d tabular.Data, task tabular.Task, op
 			renewQuantiles(&t, rows, leafOf, raw, d.Y, c.loss.Alpha, bounds)
 		}
 		m.Trees = append(m.Trees, t)
-		if gr.leafOf != nil {
-			// Every row grew the tree, so each knows its leaf.
+		{
+			// A grown row knows its leaf; one a subsample left out walks
+			// the tree.
 			parallel(n, c.workers, 16384, func(lo, hi int) {
 				for i := lo; i < hi; i++ {
 					l := gr.leafOf[i]
+					if l < 0 {
+						l = t.leaf(d.X[i*f : (i+1)*f])
+					}
 					v := t.Value[int(l)*k : int(l)*k+k]
 					for j, vj := range v {
 						raw[i*k+j] += m.Scale * vj
 					}
 				}
 			})
-		} else {
-			add(m, &t, d.X, raw, c.workers)
 		}
 		delta := make([]float64, f)
 		for j := range delta {
