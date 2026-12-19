@@ -53,6 +53,7 @@ type config struct {
 	cats      []Category
 	monotone  map[int]int
 	loss      Objective
+	group     Group
 }
 
 // Trees sets how many trees to grow: boosting rounds, or forest trees.
