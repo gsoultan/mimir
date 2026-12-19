@@ -451,14 +451,25 @@ func (gr *grower) shareHistograms(level []levelNode, need []int) {
 	if !gr.sh.on() || len(need) == 0 {
 		return
 	}
-	size := len(level[need[0]].hist)
-	all := make([]float64, 0, size*len(need))
+	// Only each bin's sums and count travel, not the padding of its
+	// stride.
+	sz, used := gr.stride(), 2*gr.k+1
+	bins := len(level[need[0]].hist) / sz
+	all := make([]float64, 0, bins*used*len(need))
 	for _, i := range need {
-		all = append(all, level[i].hist...)
+		h := level[i].hist
+		for b := range bins {
+			all = append(all, h[b*sz:b*sz+used]...)
+		}
 	}
 	gr.sh.sum(all)
-	for x, i := range need {
-		copy(level[i].hist, all[x*size:(x+1)*size])
+	at := 0
+	for _, i := range need {
+		h := level[i].hist
+		for b := range bins {
+			copy(h[b*sz:b*sz+used], all[at:at+used])
+			at += used
+		}
 	}
 }
 
@@ -471,6 +482,9 @@ func (gr *grower) partitionLevel(rows []int32, level []levelNode, split []int) [
 	total := 0
 	for _, i := range split {
 		total += level[i].hi - level[i].lo
+		// A node with no rows here, as one of a group's can be, has
+		// none on either side.
+		mid[i] = level[i].lo
 	}
 	const grain = 16384
 	if workers == 1 || total < 2*grain {

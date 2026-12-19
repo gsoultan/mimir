@@ -209,7 +209,8 @@ func TestSharedStopsTogether(t *testing.T) {
 
 // A member with uneven or no rows of a node still grows the group's tree.
 func TestSharedUnevenShares(t *testing.T) {
-	d := stepped(table(2000, 2, 10, wave), wave)
+	// Enough rows that a level's rows are partitioned in parallel.
+	d := stepped(table(150000, 2, 10, wave), wave)
 	// Member 1 holds only rows with x0 below zero: it has none of the
 	// other side's nodes.
 	var low, high []int
