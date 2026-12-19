@@ -104,9 +104,12 @@ func (s *shared) shareEdges(e [][]float32) [][]float32 {
 		lens[j] = float64(len(ej))
 	}
 	s.broadcast(lens)
+	// A group may carry sums less exactly than float64: a count comes
+	// back to the nearest whole number.
 	total := 0
-	for _, n := range lens {
-		total += int(n)
+	for j, n := range lens {
+		lens[j] = math.Round(n)
+		total += int(lens[j])
 	}
 	flat := make([]float64, 0, total)
 	if s.g.Rank() == 0 {

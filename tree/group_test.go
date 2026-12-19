@@ -266,3 +266,44 @@ func TestSharedFailures(t *testing.T) {
 		t.Errorf("a shared quantile loss: %v", err)
 	}
 }
+
+// rounding is a member whose group carries sums as float32 means, as a
+// server between machines may: every member still grows the same trees.
+type rounding struct{ member }
+
+func (r rounding) Sum(ctx context.Context, v []float64) error {
+	if err := r.member.Sum(ctx, v); err != nil {
+		return err
+	}
+	size := float64(r.h.size)
+	for i, x := range v {
+		v[i] = float64(float32(x/size)) * size
+	}
+	return nil
+}
+
+func TestSharedThroughRoundedSums(t *testing.T) {
+	d := table(3000, 3, 12, wave) // amounts, with many bin edges
+	h := newHub(3)
+	parts := shares(d, 3)
+	ms := make([]*Model, 3)
+	errs := make([]error, 3)
+	var wg sync.WaitGroup
+	for r := range 3 {
+		wg.Go(func() {
+			ms[r], errs[r] = GradientBoosting(context.Background(), parts[r], tabular.Regression, Trees(20), Shared(rounding{member{h, r}}))
+		})
+	}
+	wg.Wait()
+	for r, err := range errs {
+		if err != nil {
+			t.Fatalf("member %d: %v", r, err)
+		}
+	}
+	if nodesOf(ms[1]) != nodesOf(ms[0]) || nodesOf(ms[2]) != nodesOf(ms[0]) {
+		t.Fatal("the members grew different trees")
+	}
+	if r := r2(ms[0], d); r < 0.9 {
+		t.Errorf("R² %.3f", r)
+	}
+}
