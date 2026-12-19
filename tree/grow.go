@@ -269,6 +269,9 @@ type levelNode struct {
 	vlo, vhi float64
 }
 
+// levelBytes bounds the histograms a level grown at once may hold.
+var levelBytes = 64 << 20
+
 // levels grows the tree from rows a level at a time, the way XGBoost's
 // depthwise growth does, and gives the same tree node grows: every node
 // of a level that may split has its histogram summed in one pass over
@@ -292,6 +295,22 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 			}
 			open = append(open, i)
 			isOpen[i] = true
+		}
+		// A level of many open nodes would hold a histogram for each at
+		// once, which for deep trees, such as a forest's, is more memory
+		// than the table itself: they are grown one at a time instead,
+		// depth first, holding a histogram per depth.
+		if len(open) > 1 && len(open)*gr.b.total*gr.stride()*8 > levelBytes {
+			for i := range level {
+				if n := &level[i]; n.parent != nil && i < n.sibling {
+					gr.release(n.parent)
+				}
+			}
+			for _, i := range open {
+				n := &level[i]
+				gr.nodeAt(n.id, rows[n.lo:n.hi], nil, n.sums, depth, n.vlo, n.vhi)
+			}
+			return
 		}
 		// Sum the histograms of the open nodes that have no parent's to
 		// take theirs from, or are the smaller of two open siblings; the
@@ -561,8 +580,12 @@ func (gr *grower) levelHistograms(rows []int32, level []levelNode, need []int) {
 // sums, and returns its root. hist, when not nil, is rows' histogram over
 // gr.feats, which node takes over.
 func (gr *grower) node(rows []int32, hist, sums []float64, depth int, vlo, vhi float64) int32 {
+	return gr.nodeAt(gr.newNode(sums, vlo, vhi), rows, hist, sums, depth, vlo, vhi)
+}
+
+// nodeAt is node for the node id, already made.
+func (gr *grower) nodeAt(id int32, rows []int32, hist, sums []float64, depth int, vlo, vhi float64) int32 {
 	k := gr.k
-	id := gr.newNode(sums, vlo, vhi)
 	cfg := gr.cfg
 	if depth >= cfg.maxDepth || len(rows) < 2*cfg.minLeaf {
 		gr.release(hist)

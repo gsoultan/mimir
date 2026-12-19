@@ -162,6 +162,14 @@ func (t *Tree) leafAmounts(row []float32) int32 {
 // probabilities per row; for Regression, one value per row. It panics if
 // x is not a whole number of rows.
 func (m *Model) Predict(x []float32) []float32 {
+	return m.answer(m.sums(x, nil), len(x)/max(m.Features, 1))
+}
+
+// sums returns the sums of the trees' scaled values for each row of x,
+// before m's link: Outputs per row, from Base. ff, when not nil, is m's
+// trees laid out flat, else they are laid out here when x has enough rows
+// to pay for it.
+func (m *Model) sums(x []float32, ff *flatForest) []float32 {
 	if m.Features <= 0 || len(x)%m.Features != 0 {
 		panic(fmt.Sprintf("tree: %d numbers for rows of %d features", len(x), m.Features))
 	}
@@ -174,8 +182,7 @@ func (m *Model) Predict(x []float32) []float32 {
 	// add: answers are the same on every architecture, and the same as a
 	// Model whose leaves hold the scaled values, as Module.Model makes.
 	// Enough rows pay for laying the trees out flat first.
-	var ff *flatForest
-	if n >= 16 {
+	if ff == nil && n >= 16 {
 		ff = flatten(m)
 	}
 	parallel(n, 0, 256, func(lo, hi int) {
@@ -237,7 +244,7 @@ func (m *Model) Predict(x []float32) []float32 {
 			}
 		}
 	})
-	return m.answer(raw, n)
+	return raw
 }
 
 // answer applies m's link to raw, n rows of Outputs sums.

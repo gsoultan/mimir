@@ -380,3 +380,55 @@ func (mod *Module) Model() (*Model, error) {
 	}
 	return m, nil
 }
+
+// Walker answers as a Model's Module does, but walks the trees here, row
+// by row, rather than as tensor steps: a Module takes a step per level of
+// its deepest tree for every row and tree, which for deep trees, such as
+// a forest's, is far slower. It reads its input to this machine, so it
+// suits scoring a model on a table, not running it on another device.
+type Walker struct {
+	m  *Model
+	ff *flatForest
+}
+
+// Walker returns a Walker for m, whose trees it lays out once.
+func (m *Model) Walker() *Walker { return &Walker{m: m, ff: flatten(m)} }
+
+// Forward answers each row of x, shape [batch, Features], as m's Module
+// does.
+func (w *Walker) Forward(x *tensor.Tensor) *tensor.Tensor {
+	m := w.m
+	if err := x.Err(); err != nil {
+		return x
+	}
+	if x.Rank() != 2 || x.Shape()[1] != m.Features {
+		return tensor.Failed(fmt.Errorf("tree: input %v for rows of %d features: %w", x.Shape(), m.Features, tensor.ErrShape))
+	}
+	data, err := x.Data[float32](context.Background())
+	if err != nil {
+		return tensor.Failed(err)
+	}
+	n, k := x.Shape()[0], m.Outputs
+	raw := m.sums(data, w.ff)
+	switch {
+	case m.Link == Sigmoid:
+		out := make([]float32, 2*n)
+		for i, v := range raw {
+			out[2*i+1] = v
+		}
+		return tensor.FromSlice(out, n, 2)
+	case m.Link == Isolation:
+		for i, v := range raw {
+			raw[i] = float32(math.Exp2(-float64(v)))
+		}
+	case m.Link == Exp:
+		for i, v := range raw {
+			raw[i] = float32(math.Exp(float64(v)))
+		}
+	case m.Link == Identity && m.Classes > 0:
+		for i, v := range raw {
+			raw[i] = float32(math.Log(float64(max(v, math.SmallestNonzeroFloat32))))
+		}
+	}
+	return tensor.FromSlice(raw, n, k)
+}

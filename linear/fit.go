@@ -33,22 +33,42 @@ func Regression(ctx context.Context, d tabular.Data, opts ...Option) (*Model, er
 	if err != nil {
 		return nil, err
 	}
-	s := standardize(d)
+	s := moments(d)
 	n, f := s.n, s.f
 	var ymean float64
 	for _, y := range d.Y {
 		ymean += float64(y)
 	}
 	ymean /= float64(n)
+	var w []float64
+	var it int
+	if useGram(n, f) {
+		w, it, err = regressionGram(ctx, s, d, ymean, c)
+	} else {
+		s.fill(d)
+		w, it, err = regressionRows(ctx, s, d.Y, ymean, c)
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := s.model(tabular.Regression, 1, w, []float64{ymean})
+	m.Link, m.Iterations = "identity", it
+	return m, nil
+}
+
+// regressionRows is Regression's coordinate descent over the rows
+// themselves: a pass costs n·f.
+func regressionRows(ctx context.Context, s *standard, y []float32, ymean float64, c *config) ([]float64, int, error) {
+	n, f := s.n, s.f
 	r := make([]float64, n) // the residual y - ymean - Σ w x
-	for i, y := range d.Y {
-		r[i] = float64(y) - ymean
+	for i, v := range y {
+		r[i] = float64(v) - ymean
 	}
 	w := make([]float64, f)
 	it := 0
 	for ; it < c.iters; it++ {
 		if err := canceled(ctx, it); err != nil {
-			return nil, err
+			return nil, it, err
 		}
 		var change float64
 		for j := range f {
@@ -77,9 +97,44 @@ func Regression(ctx context.Context, d tabular.Data, opts ...Option) (*Model, er
 			break
 		}
 	}
-	m := s.model(tabular.Regression, 1, w, []float64{ymean})
-	m.Link, m.Iterations = "identity", it
-	return m, nil
+	return w, it, nil
+}
+
+// regressionGram is Regression's coordinate descent worked from the
+// features' products (see gram), so a pass costs f² rather than n·f: the
+// same steps, with x_j·r found as c_j - Σ G_jk w_k.
+func regressionGram(ctx context.Context, s *standard, d tabular.Data, ymean float64, c *config) ([]float64, int, error) {
+	f := s.f
+	g, cy := gram(s, d, ymean, c.workers)
+	w := make([]float64, f)
+	q := make([]float64, f) // G w
+	it := 0
+	for ; it < c.iters; it++ {
+		if err := canceled(ctx, it); err != nil {
+			return nil, it, err
+		}
+		var change float64
+		for j := range f {
+			if s.std[j] == 0 {
+				continue
+			}
+			rho := cy[j] - q[j] + w[j]
+			wj := soft(rho, c.l1) / (1 + c.l2)
+			if dw := wj - w[j]; dw != 0 {
+				col := g[j*f : (j+1)*f]
+				for k, v := range col {
+					q[k] += dw * v
+				}
+				change = math.Max(change, math.Abs(dw))
+				w[j] = wj
+			}
+		}
+		if change < c.tol {
+			it++
+			break
+		}
+	}
+	return w, it, nil
 }
 
 // Logistic fits logistic regression, minimizing the mean log loss plus

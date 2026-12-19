@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -88,4 +89,67 @@ func TestModuleAnswersAsPredict(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestWalker checks that a Walker answers as its Model's Module does,
+// for every link.
+func TestWalker(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewPCG(5, 6))
+	n, f := 600, 4
+	reg := tabular.Data{X: make([]float32, n*f), Y: make([]float32, n), Features: f}
+	two := tabular.Data{X: reg.X, Y: make([]float32, n), Features: f}
+	three := tabular.Data{X: reg.X, Y: make([]float32, n), Features: f}
+	for i := range n {
+		for j := range f {
+			reg.X[i*f+j] = float32(r.NormFloat64())
+		}
+		if i%17 == 0 {
+			reg.X[i*f+2] = float32(math.NaN())
+		}
+		s := reg.X[i*f] + reg.X[i*f+1]
+		reg.Y[i] = float32(math.Abs(float64(s)) * 3)
+		two.Y[i] = float32(b2f(s > 0))
+		three.Y[i] = float32(i % 3)
+	}
+	var models []*Model
+	add := func(m *Model, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		models = append(models, m)
+	}
+	add(RandomForest(ctx, reg, tabular.Regression, Trees(5)))
+	add(RandomForest(ctx, three, tabular.Classification, Trees(5)))
+	add(GradientBoosting(ctx, reg, tabular.Regression, Trees(5)))
+	add(GradientBoosting(ctx, reg, tabular.Regression, Trees(5), Loss(Poisson())))
+	add(GradientBoosting(ctx, two, tabular.Classification, Trees(5)))
+	add(GradientBoosting(ctx, three, tabular.Classification, Trees(5)))
+	add(IsolationForest(ctx, reg.X, f, Trees(5)))
+	x := tensor.FromSlice(reg.X, n, f)
+	for i, m := range models {
+		want, err := m.Module().Forward(x).Data[float32](ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := m.Walker().Forward(x).Data[float32](ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("model %d (%s): %d answers, want %d", i, m.Link, len(got), len(want))
+		}
+		for j := range got {
+			if d := math.Abs(float64(got[j] - want[j])); d > 1e-4*math.Max(1, math.Abs(float64(want[j]))) {
+				t.Fatalf("model %d (%s): answer %d is %v, want %v", i, m.Link, j, got[j], want[j])
+			}
+		}
+	}
+}
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }
