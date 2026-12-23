@@ -29,7 +29,6 @@
 package neighbors
 
 import (
-	"container/heap"
 	"context"
 	"fmt"
 	"math"
@@ -156,12 +155,27 @@ func (m *Model) scale(src, dst []float32) {
 	}
 }
 
-func (m *Model) dist(a, b []float32) float64 {
+// within returns the distance between a and b as m.Metric ranks it:
+// squared for Euclidean, so no square root is taken per row. It stops
+// adding up once the sum is past bound, as the row can't be nearer than
+// the ones kept, and returns more than bound then.
+func (m *Model) within(a, b []float32, bound float64) float64 {
+	b = b[:len(a)]
 	switch m.Metric {
 	case Manhattan:
 		var s float64
-		for j, v := range a {
-			s += math.Abs(float64(v) - float64(b[j]))
+		j := 0
+		for ; j+8 <= len(a); j += 8 {
+			x, y := a[j:j+8], b[j:j+8]
+			for i := range x {
+				s += math.Abs(float64(x[i]) - float64(y[i]))
+			}
+			if s > bound {
+				return s
+			}
+		}
+		for ; j < len(a); j++ {
+			s += math.Abs(float64(a[j]) - float64(b[j]))
 		}
 		return s
 	case Cosine:
@@ -177,11 +191,30 @@ func (m *Model) dist(a, b []float32) float64 {
 		return 1 - dot/math.Sqrt(na*nb)
 	}
 	var s float64
-	for j, v := range a {
-		t := float64(v) - float64(b[j])
+	j := 0
+	for ; j+8 <= len(a); j += 8 {
+		x, y := a[j:j+8], b[j:j+8]
+		for i := range x {
+			t := float64(x[i]) - float64(y[i])
+			s += t * t
+		}
+		if s > bound {
+			return s
+		}
+	}
+	for ; j < len(a); j++ {
+		t := float64(a[j]) - float64(b[j])
 		s += t * t
 	}
-	return math.Sqrt(s)
+	return s
+}
+
+// distance turns a ranking distance from within into the distance.
+func (m *Model) distance(d float64) float64 {
+	if m.Metric == Euclidean {
+		return math.Sqrt(d)
+	}
+	return d
 }
 
 // Neighbor is one of the rows nearest a row.
@@ -190,52 +223,100 @@ type Neighbor struct {
 	Distance float64
 }
 
-// worst is a max-heap of the nearest so far, the farthest on top.
+// farther says a is farther than b, or as far and a later row.
+func farther(a, b Neighbor) bool {
+	if a.Distance != b.Distance {
+		return a.Distance > b.Distance
+	}
+	return a.Row > b.Row
+}
+
+// worst is a max-heap of the nearest so far, the farthest on top. Its
+// own methods keep it free of the boxing container/heap needs.
 type worst []Neighbor
 
-func (h worst) Len() int { return len(h) }
-func (h worst) Less(i, j int) bool {
-	if h[i].Distance != h[j].Distance {
-		return h[i].Distance > h[j].Distance
+func (h worst) down(i int) {
+	for {
+		c := 2*i + 1
+		if c >= len(h) {
+			return
+		}
+		if r := c + 1; r < len(h) && farther(h[r], h[c]) {
+			c = r
+		}
+		if !farther(h[c], h[i]) {
+			return
+		}
+		h[i], h[c] = h[c], h[i]
+		i = c
 	}
-	return h[i].Row > h[j].Row
-}
-func (h worst) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
-func (h *worst) Push(x any)   { *h = append(*h, x.(Neighbor)) }
-func (h *worst) Pop() any {
-	old := *h
-	x := old[len(old)-1]
-	*h = old[:len(old)-1]
-	return x
 }
 
-// nearest returns the K rows nearest the standardized row z, nearest
-// first, ties to the earlier row.
-func (m *Model) nearest(z []float32, h *worst) []Neighbor {
+func (h worst) up(i int) {
+	for i > 0 {
+		p := (i - 1) / 2
+		if !farther(h[i], h[p]) {
+			return
+		}
+		h[i], h[p] = h[p], h[i]
+		i = p
+	}
+}
+
+// offer keeps nb if it is among the k nearest so far.
+func (h *worst) offer(nb Neighbor, k int) {
+	if len(*h) < k {
+		*h = append(*h, nb)
+		h.up(len(*h) - 1)
+	} else if farther((*h)[0], nb) {
+		(*h)[0] = nb
+		h.down(0)
+	}
+}
+
+// bound is the ranking distance a row must not pass to be kept.
+func (h worst) bound(k int) float64 {
+	if len(h) < k {
+		return math.Inf(1)
+	}
+	return h[0].Distance
+}
+
+// scan offers rows lo to hi of m.X to h, by their ranking distance from
+// the standardized row z.
+func (m *Model) scan(z []float32, lo, hi int, h *worst) {
 	f := m.Features
-	*h = (*h)[:0]
-	n := len(m.Y)
-	for i := range n {
-		d := m.dist(z, m.X[i*f:(i+1)*f])
-		if h.Len() < m.K {
-			heap.Push(h, Neighbor{i, d})
-		} else if top := (*h)[0]; d < top.Distance || d == top.Distance && i < top.Row {
-			(*h)[0] = Neighbor{i, d}
-			heap.Fix(h, 0)
+	for i := lo; i < hi; i++ {
+		bound := h.bound(m.K)
+		d := m.within(z, m.X[i*f:(i+1)*f], bound)
+		if d <= bound {
+			h.offer(Neighbor{i, d}, m.K)
 		}
 	}
-	out := slices.Clone(*h)
+}
+
+// sorted returns h's rows nearest first, ties to the earlier row, with
+// their distances.
+func (m *Model) sorted(h worst) []Neighbor {
+	out := slices.Clone(h)
 	slices.SortFunc(out, func(a, b Neighbor) int {
-		if a.Distance != b.Distance {
-			if a.Distance < b.Distance {
-				return -1
-			}
+		if farther(a, b) {
 			return 1
 		}
-		return a.Row - b.Row
+		if farther(b, a) {
+			return -1
+		}
+		return 0
 	})
+	for i := range out {
+		out[i].Distance = m.distance(out[i].Distance)
+	}
 	return out
 }
+
+// splitRows is the fewest training rows a worker searches when one row
+// is shared between workers.
+const splitRows = 4096
 
 // Neighbors returns the K training rows nearest each row of x, nearest
 // first.
@@ -248,17 +329,47 @@ func (m *Model) Neighbors(x []float32) [][]Neighbor {
 	z := make([]float32, len(x))
 	m.scale(x, z)
 	out := make([][]Neighbor, n)
-	workers := min(runtime.GOMAXPROCS(0), max(n, 1))
-	var wg par.Group
-	for w := range workers {
-		wg.Go(func() {
-			var h worst
-			for i := w; i < n; i += workers {
-				out[i] = m.nearest(z[i*f:(i+1)*f], &h)
-			}
-		})
+	procs := runtime.GOMAXPROCS(0)
+	rows := len(m.Y)
+	if n >= procs || rows < 2*splitRows {
+		workers := min(procs, max(n, 1))
+		var wg par.Group
+		for w := range workers {
+			wg.Go(func() {
+				var h worst
+				for i := w; i < n; i += workers {
+					h = h[:0]
+					m.scan(z[i*f:(i+1)*f], 0, rows, &h)
+					out[i] = m.sorted(h)
+				}
+			})
+		}
+		wg.Wait()
+		return out
 	}
-	wg.Wait()
+	// Fewer rows asked than workers, as for one answer: each row's search
+	// is split between workers, and their nearest are merged.
+	parts := min(procs, rows/splitRows)
+	heaps := make([]worst, parts)
+	for i := range n {
+		row := z[i*f : (i+1)*f]
+		var wg par.Group
+		for p := range parts {
+			wg.Go(func() {
+				heaps[p] = heaps[p][:0]
+				m.scan(row, p*rows/parts, (p+1)*rows/parts, &heaps[p])
+			})
+		}
+		wg.Wait()
+		h := heaps[0]
+		for _, o := range heaps[1:] {
+			for _, nb := range o {
+				h.offer(nb, m.K)
+			}
+		}
+		heaps[0] = h
+		out[i] = m.sorted(h)
+	}
 	return out
 }
 
@@ -278,9 +389,10 @@ func (m *Model) Predict(x []float32) []float32 {
 	near := m.Neighbors(x)
 	k := max(m.Classes, 1)
 	out := make([]float32, len(near)*k)
+	acc := make([]float64, k)
 	for i, ns := range near {
 		var total float64
-		acc := make([]float64, k)
+		clear(acc)
 		for _, nb := range ns {
 			w := m.weight(nb.Distance)
 			total += w

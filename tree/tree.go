@@ -188,7 +188,7 @@ func (m *Model) sums(x []float32, ff *flatForest) []float32 {
 	parallel(n, 0, 256, func(lo, hi int) {
 		var buf []float32
 		if len(m.Categories) > 0 {
-			buf = make([]float32, predictBlock*f)
+			buf = make([]float32, min(hi-lo, predictBlock)*f)
 		}
 		// Rows go a block at a time through one tree after another, so
 		// a tree's nodes stay in cache for the block. Each row still adds
