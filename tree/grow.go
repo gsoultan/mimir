@@ -47,6 +47,7 @@ type grower struct {
 	gain    []float64 // the gain of the splits on each feature
 	t       Tree
 	free    [][]float64
+	spare   []levelNode // a level's memory, for the one after next
 	// leafOf, when not nil, is set to the leaf each grown row ends in.
 	leafOf []int32
 	tmp    []int32
@@ -420,7 +421,8 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 		}
 		mid := gr.partitionLevel(rows, level, split)
 		// The next level: each split node's two children, in order.
-		next := make([]levelNode, 0, 2*len(split))
+		// The next level is laid out in the last but one's memory.
+		next := slices.Grow(gr.spare[:0], 2*len(split))
 		for _, i := range split {
 			n := &level[i]
 			sp := n.sp
@@ -440,7 +442,7 @@ func (gr *grower) levels(rows []int32, sums []float64) {
 		for _, i := range open {
 			level[i].hist = nil
 		}
-		level = next
+		gr.spare, level = level[:0], next
 	}
 }
 

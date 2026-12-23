@@ -52,6 +52,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -73,7 +74,7 @@ func (f Func) Forward(x *tensor.Tensor) *tensor.Tensor { return f(x) }
 // NamedParams visits them.
 func Parameters(m Module) []*tensor.Param {
 	var ps []*tensor.Param
-	for _, p := range NamedParams(m) {
+	for _, p := range params(m, false) {
 		if p.Trainable() {
 			ps = append(ps, p)
 		}
@@ -87,9 +88,24 @@ func Parameters(m Module) []*tensor.Param {
 // one tagged `nn:"inline"` adds nothing to the paths below it, so the
 // parameters of an RNN, held in a map, are named by their keys alone, as
 // "weight_ih_l0".
-func NamedParams(m Module) iter.Seq2[string, *tensor.Param] {
+func NamedParams(m Module) iter.Seq2[string, *tensor.Param] { return params(m, true) }
+
+// AllParams yields every parameter and buffer of m in NamedParams' order,
+// without their paths, which cost an allocation each to build.
+func AllParams(m Module) iter.Seq[*tensor.Param] {
+	return func(yield func(*tensor.Param) bool) {
+		for _, p := range params(m, false) {
+			if !yield(p) {
+				return
+			}
+		}
+	}
+}
+
+// params is NamedParams, with every path "" unless names is set.
+func params(m Module, names bool) iter.Seq2[string, *tensor.Param] {
 	return func(yield func(string, *tensor.Param) bool) {
-		w := walker{seen: map[unsafe.Pointer]bool{}}
+		w := walker{seen: map[unsafe.Pointer]bool{}, names: names}
 		w.visit(reflect.ValueOf(m), "", func(name string, v reflect.Value) bool {
 			if p, ok := v.Interface().(*tensor.Param); ok {
 				return yield(name, p)
@@ -101,8 +117,15 @@ func NamedParams(m Module) iter.Seq2[string, *tensor.Param] {
 
 // To moves the parameters and buffers of m, and their gradients, to d.
 func To(m Module, d tensor.Device) error {
-	for name, p := range NamedParams(m) {
+	for _, p := range params(m, false) {
 		if err := p.To(d); err != nil {
+			name := "a parameter"
+			for n, q := range NamedParams(m) {
+				if q == p {
+					name = n
+					break
+				}
+			}
 			return fmt.Errorf("nn: move %s to %v: %w", name, d, err)
 		}
 	}
@@ -150,11 +173,47 @@ var (
 	trainerType = reflect.TypeFor[trainer]()
 )
 
+// holds caches mayHold's answer for each type.
+var holds sync.Map // reflect.Type -> bool
+
+// mayHold says a value of type t may reach a pointer the walker visits:
+// one of no pointer, interface, map, slice or struct that holds one, such
+// as a number or a slice of slices of numbers, can't, and is skipped.
+func mayHold(t reflect.Type) bool {
+	if v, ok := holds.Load(t); ok {
+		return v.(bool)
+	}
+	var h bool
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		h = true
+	case reflect.Slice, reflect.Array:
+		h = mayHold(t.Elem())
+	case reflect.Map:
+		h = t.Key().Kind() == reflect.String && mayHold(t.Elem())
+	case reflect.Struct:
+		// A struct that holds itself does so through a pointer, a slice
+		// or a map: say it may while its fields are looked at.
+		holds.Store(t, true)
+		for i := range t.NumField() {
+			if h = mayHold(t.Field(i).Type); h {
+				break
+			}
+		}
+	}
+	holds.Store(t, h)
+	return h
+}
+
 // walker visits the pointers reachable from a module through struct fields,
 // slices, arrays, maps and interfaces.
 type walker struct {
 	seen map[unsafe.Pointer]bool
 	all  bool // fn sees every pointer, not just parameters and trainers
+	// names says fn is given each pointer's path. Without it the path is
+	// "": building a path for every field and element of a big model,
+	// such as a forest's trees, is most of what a walk allocates.
+	names bool
 }
 
 // visit calls fn with each non-nil pointer that is a *tensor.Param or
@@ -188,8 +247,12 @@ func (w *walker) visit(v reflect.Value, path string, fn func(string, reflect.Val
 		return w.visit(v.Elem(), path, fn)
 	case reflect.Struct:
 		for i := range v.NumField() {
+			sf := v.Type().Field(i)
+			if !mayHold(sf.Type) {
+				continue
+			}
 			f := v.Field(i)
-			tag := v.Type().Field(i).Tag.Get("nn")
+			tag := sf.Tag.Get("nn")
 			if tag == "-" {
 				continue
 			}
@@ -199,9 +262,9 @@ func (w *walker) visit(v reflect.Value, path string, fn func(string, reflect.Val
 				}
 				f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
 			}
-			name := join(path, v.Type().Field(i).Name)
-			if tag == "inline" {
-				name = path
+			name := path
+			if w.names && tag != "inline" {
+				name = join(path, sf.Name)
 			}
 			if !w.visit(f, name, fn) {
 				return false
@@ -209,12 +272,16 @@ func (w *walker) visit(v reflect.Value, path string, fn func(string, reflect.Val
 		}
 	case reflect.Slice, reflect.Array:
 		// Numbers hold no parameters, and a model may hold many, such as
-		// the edges of a graph.
-		if k := v.Type().Elem().Kind(); k <= reflect.Complex128 || k == reflect.String {
+		// the edges of a graph or the nodes of a forest's trees.
+		if !mayHold(v.Type().Elem()) {
 			return true
 		}
 		for i := range v.Len() {
-			if !w.visit(v.Index(i), join(path, strconv.Itoa(i)), fn) {
+			name := path
+			if w.names {
+				name = join(path, strconv.Itoa(i))
+			}
+			if !w.visit(v.Index(i), name, fn) {
 				return false
 			}
 		}
@@ -225,7 +292,11 @@ func (w *walker) visit(v reflect.Value, path string, fn func(string, reflect.Val
 		keys := v.MapKeys()
 		slices.SortFunc(keys, func(a, b reflect.Value) int { return cmp.Compare(a.String(), b.String()) })
 		for _, k := range keys {
-			if !w.visit(v.MapIndex(k), join(path, k.String()), fn) {
+			name := path
+			if w.names {
+				name = join(path, k.String())
+			}
+			if !w.visit(v.MapIndex(k), name, fn) {
 				return false
 			}
 		}

@@ -130,6 +130,10 @@ func forest(ctx context.Context, d tabular.Data, task tabular.Task, c *config, o
 	done := 0
 	for range min(workers, c.trees) {
 		wg.Go(func() {
+			// The histograms one tree is done with are the next one's,
+			// so a worker allocates them once, not once a tree.
+			var free [][]float64
+			var spare []levelNode
 			for t := range next {
 				r := rand.New(rand.NewPCG(seeds[t], uint64(t)))
 				rows := make([]int32, n)
@@ -141,8 +145,9 @@ func forest(ctx context.Context, d tabular.Data, task tabular.Task, c *config, o
 					}
 				}
 				gr := &grower{b: b, k: m.Outputs, gh: gh, feats: feats, perNode: perNode, rng: r,
-					workers: inner, cfg: c, gain: make([]float64, f), mono: mono}
+					workers: inner, cfg: c, gain: make([]float64, f), mono: mono, free: free, spare: spare}
 				m.Trees[t] = gr.grow(rows)
+				free, spare = gr.free, gr.spare
 				gains[t] = gr.gain
 				if c.progress != nil {
 					mu.Lock()

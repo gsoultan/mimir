@@ -25,7 +25,9 @@ type flatNode struct {
 	thr  float32
 	// next is the left child, whose sibling on the right follows it.
 	next int32
-	// miss is 1 if a missing value goes right, 0 if left.
+	// miss is 1 if a missing value goes right, 0 if left. In a tree with
+	// category splits, a node that splits on a category holds in the
+	// bits above the lowest its set's index in sets, plus 1.
 	miss int32
 }
 
@@ -46,6 +48,10 @@ type flatForest struct {
 	// to all of them. A tree whose leaves are zero but for one output,
 	// as each of a multi-class XGBoost model's trees is, adds only that.
 	out []int32
+	// cats says a tree has category splits, and sets holds their sets
+	// of codes sent left.
+	cats []bool
+	sets [][]uint64
 }
 
 // flatten lays out m's trees as a flatForest.
@@ -62,17 +68,14 @@ func flatten(m *Model) *flatForest {
 	}
 	ff := &flatForest{nodes: make([]flatNode, 0, total), value: make([]int32, 0, total),
 		root: make([]int32, len(m.Trees)), out: make([]int32, len(m.Trees)), depth: make([]int32, len(m.Trees)),
-		values: make([]float32, 0, leaves)}
+		values: make([]float32, 0, leaves), cats: make([]bool, len(m.Trees))}
 	inf := float32(math.Inf(1))
 	// The walk's queue, shared by the trees: each node of the tree, where
 	// it goes in nodes and its depth.
 	var queue, at, depth []int32
 	for ti := range m.Trees {
 		t := &m.Trees[ti]
-		if t.Cats != nil {
-			ff.root[ti], ff.out[ti] = -1, -1
-			continue
-		}
+		ff.cats[ti] = t.Cats != nil
 		// The one output the leaves use, if there is only one.
 		out := int32(-1)
 		if k > 1 {
@@ -131,6 +134,10 @@ func flatten(m *Model) *flatForest {
 			if !t.MissingLeft[src] {
 				nd.miss = 1
 			}
+			if t.Cats != nil && t.Cats[src] != nil {
+				ff.sets = append(ff.sets, t.Cats[src])
+				nd.miss |= int32(len(ff.sets)) << 1
+			}
 			ff.nodes[dst] = nd
 			ff.nodes = append(ff.nodes, flatNode{}, flatNode{})
 			ff.value = append(ff.value, -1, -1)
@@ -150,6 +157,10 @@ func (ff *flatForest) leaves(t int, rows []float32, f int, at []int32) {
 	root := ff.root[t]
 	for i := range at {
 		at[i] = root
+	}
+	if ff.cats[t] {
+		ff.leavesCats(rows, f, at)
+		return
 	}
 	for range ff.depth[t] {
 		// Four rows a step, each's walk independent of the others'.
@@ -183,4 +194,35 @@ func step(v float32, nd *flatNode) int32 {
 		g = nd.miss
 	}
 	return g
+}
+
+// leavesCats is leaves for a tree with category splits, at set to its
+// root: a node splitting on a category sends a code in its set left, any
+// other right, and a missing value its own way.
+func (ff *flatForest) leavesCats(rows []float32, f int, at []int32) {
+	nodes := ff.nodes
+	for i := range at {
+		row := rows[i*f : (i+1)*f]
+		n := at[i]
+		for {
+			nd := &nodes[n]
+			if nd.next == n {
+				break // a leaf
+			}
+			v := row[nd.feat]
+			var g int32
+			switch {
+			case v != v:
+				g = nd.miss & 1
+			case nd.miss>>1 != 0:
+				if !inSet(ff.sets[nd.miss>>1-1], v) {
+					g = 1
+				}
+			case v > nd.thr:
+				g = 1
+			}
+			n = nd.next + g
+		}
+		at[i] = ff.value[n]
+	}
 }
