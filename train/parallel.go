@@ -125,7 +125,7 @@ func NewParallel(model nn.Module, devs ...tensor.Device) (*Parallel, error) {
 	}
 	for _, r := range p.replicas {
 		var all []*tensor.Param
-		for _, prm := range nn.NamedParams(r) {
+		for prm := range nn.AllParams(r) {
 			all = append(all, prm)
 		}
 		p.params = append(p.params, all)

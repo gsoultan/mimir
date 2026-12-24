@@ -300,7 +300,7 @@ func Fit(ctx context.Context, model nn.Module, opt *optim.Optimizer, ds data.Dat
 		l.dp, l.dev = dp, c.parallel[0]
 	}
 	if c.budget > 0 {
-		for _, p := range nn.NamedParams(model) {
+		for p := range nn.AllParams(model) {
 			l.params = append(l.params, p)
 		}
 		prev := tensor.MemoryBudget(l.dev)
@@ -354,7 +354,7 @@ func Fit(ctx context.Context, model nn.Module, opt *optim.Optimizer, ds data.Dat
 // deviceOf returns the device that holds model's parameters, where its
 // batches go, or the default device if it has none.
 func deviceOf(model nn.Module) tensor.Device {
-	for _, p := range nn.NamedParams(model) {
+	for p := range nn.AllParams(model) {
 		return p.Value().Device()
 	}
 	return tensor.DefaultDevice()

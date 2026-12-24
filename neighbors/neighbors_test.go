@@ -15,10 +15,12 @@
 package neighbors
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/gsoultan/mimir/metrics"
@@ -138,5 +140,92 @@ func TestBadOptions(t *testing.T) {
 		if _, err := Fit(context.Background(), d, tabular.Classification, o); err == nil {
 			t.Error("a bad option fit")
 		}
+	}
+}
+
+// bruteNearest is the plain search: every distance in full, sorted.
+func bruteNearest(m *Model, z []float32) []Neighbor {
+	f := m.Features
+	all := make([]Neighbor, len(m.Y))
+	for i := range all {
+		var d float64
+		row := m.X[i*f : (i+1)*f]
+		switch m.Metric {
+		case Manhattan:
+			for j, v := range z {
+				d += math.Abs(float64(v) - float64(row[j]))
+			}
+		case Cosine:
+			d = m.within(z, row, math.Inf(1))
+		default:
+			for j, v := range z {
+				t := float64(v) - float64(row[j])
+				d += t * t
+			}
+			d = math.Sqrt(d)
+		}
+		all[i] = Neighbor{i, d}
+	}
+	slices.SortStableFunc(all, func(a, b Neighbor) int { return cmp.Compare(a.Distance, b.Distance) })
+	return all[:m.K]
+}
+
+// TestSearchMatchesBruteForce checks the search that stops early and is
+// split between workers finds the same rows, ties to the earlier row,
+// as working out every distance in full.
+func TestSearchMatchesBruteForce(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 9))
+	const n, f = 20_000, 13
+	d := tabular.Data{Features: f}
+	for i := range n {
+		for range f {
+			// Whole numbers, a few apart, so many rows tie exactly.
+			d.X = append(d.X, float32(r.IntN(4)))
+		}
+		d.Y = append(d.Y, float32(i%3))
+	}
+	for _, metric := range []string{Euclidean, Manhattan, Cosine} {
+		m, err := Fit(context.Background(), d, tabular.Classification, K(7), Metric(metric))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rows := range []int{1, 3, 64} {
+			q := make([]float32, rows*f)
+			for i := range q {
+				q[i] = float32(r.IntN(4))
+			}
+			got := m.Neighbors(q)
+			z := make([]float32, len(q))
+			m.scale(q, z)
+			for i := range rows {
+				want := bruteNearest(m, z[i*f:(i+1)*f])
+				for j := range want {
+					if got[i][j].Row != want[j].Row || math.Abs(got[i][j].Distance-want[j].Distance) > 1e-9 {
+						t.Fatalf("%s, %d rows: row %d neighbour %d: got %+v, want %+v", metric, rows, i, j, got[i][j], want[j])
+					}
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkPredictOne(b *testing.B) {
+	r := rand.New(rand.NewPCG(1, 2))
+	const n, f = 40_000, 100
+	d := tabular.Data{Features: f}
+	for i := range n {
+		for range f {
+			d.X = append(d.X, float32(r.NormFloat64()))
+		}
+		d.Y = append(d.Y, float32(i%2))
+	}
+	m, err := Fit(context.Background(), d, tabular.Classification, K(7), ByDistance())
+	if err != nil {
+		b.Fatal(err)
+	}
+	q := d.X[:f]
+	b.ReportAllocs()
+	for b.Loop() {
+		m.Predict(q)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
@@ -154,102 +155,140 @@ const catSmooth = 10
 // the best of all sets (Fisher, 1958); for several, it does so for each
 // output's order.
 func (gr *grower) bestCat(h []float64, j int, total []float64, parent float64) split {
-	k, s, cfg := gr.k, gr.stride(), gr.cfg
-	l2, minLeaf, minWeight := cfg.l2, float64(cfg.minLeaf), cfg.minWeight
-	miss := h[:s:s]
-	var present []int // codes with rows here
+	k, s := gr.k, gr.stride()
+	sc := catScratches.Get().(*catScratch)
+	defer catScratches.Put(sc)
+	*sc = catScratch{gr: gr, h: h, k: k, s: s, total: total, parent: parent,
+		present: sc.present[:0], ord: sc.ord, bestSet: sc.bestSet[:0], bestLeft: sc.bestLeft[:0],
+		left: grow(sc.left, s), right: grow(sc.right, s), cum: grow(sc.cum, s)}
+	sc.miss = h[:s:s]
 	for c := range len(h)/s - 1 {
 		if h[(c+1)*s+2*k] > 0 {
-			present = append(present, c)
+			sc.present = append(sc.present, c)
 		}
 	}
-	best := split{feature: j}
-	if len(present) < 2 && miss[2*k] == 0 {
-		return best
-	}
-	cat := func(c int) []float64 { return h[(c+1)*s : (c+2)*s] }
-	// order sorts the categories by output o's gradient over hessian.
-	order := func(o int) []int {
-		ord := slices.Clone(present)
-		slices.SortStableFunc(ord, func(a, b int) int {
-			ea, eb := cat(a), cat(b)
-			ra, rb := ea[o]/(ea[k+o]+catSmooth), eb[o]/(eb[k+o]+catSmooth)
-			switch {
-			case ra < rb:
-				return -1
-			case ra > rb:
-				return 1
-			}
-			return 0
-		})
-		return ord
-	}
-	left, right, cum := make([]float64, s), make([]float64, s), make([]float64, s)
-	var bestLeft []float64
-	var bestSet []int
-	try := func(set []int, sums []float64, missLeft bool) {
-		for i := range s {
-			left[i] = sums[i]
-			if missLeft {
-				left[i] += miss[i]
-			}
-			right[i] = total[i] - left[i]
-		}
-		if left[2*k] < minLeaf || right[2*k] < minLeaf {
-			return
-		}
-		var wl, wr, sc float64
-		for o := range k {
-			wl += left[k+o]
-			wr += right[k+o]
-			sc += left[o]*left[o]/(left[k+o]+l2) + right[o]*right[o]/(right[k+o]+l2)
-		}
-		if gr.regularized() {
-			sc = gr.sides(left) + gr.sides(right)
-		}
-		if wl < minWeight || wr < minWeight {
-			return
-		}
-		if g := sc - parent; g > best.gain {
-			best = split{gain: g, feature: j, missLeft: missLeft}
-			bestLeft = append(bestLeft[:0], left[:2*k]...)
-			bestSet = append(bestSet[:0], set...)
-		}
-	}
-	both := func(set []int, sums []float64) {
-		if miss[2*k] > 0 {
-			try(set, sums, true)
-			try(set, sums, false)
-		} else {
-			try(set, sums, false)
-		}
+	sc.best = split{feature: j}
+	if len(sc.present) < 2 && sc.miss[2*k] == 0 {
+		return sc.best
 	}
 	for o := range k {
-		ord := order(o)
-		clear(cum)
+		ord := sc.order(o)
+		clear(sc.cum)
 		for i, c := range ord[:max(len(ord)-1, 0)] {
-			for q, v := range cat(c) {
-				cum[q] += v
+			for q, v := range sc.cat(c) {
+				sc.cum[q] += v
 			}
-			both(ord[:i+1], cum)
+			sc.both(ord[:i+1])
 		}
 	}
-	if len(present) > 0 && miss[2*k] > 0 {
+	if len(sc.present) > 0 && sc.miss[2*k] > 0 {
 		// Every present category left, the missing rows right.
-		clear(cum)
-		for _, c := range present {
-			for q, v := range cat(c) {
-				cum[q] += v
+		clear(sc.cum)
+		for _, c := range sc.present {
+			for q, v := range sc.cat(c) {
+				sc.cum[q] += v
 			}
 		}
-		try(present, cum, false)
+		sc.try(sc.present, false)
 	}
+	best := sc.best
 	if best.gain > 0 {
-		best.left = bestLeft
+		best.left = slices.Clone(sc.bestLeft)
 		best.cats = make([]uint64, (len(h)/s-1+63)/64)
-		for _, c := range bestSet {
+		for _, c := range sc.bestSet {
 			best.cats[c>>6] |= 1 << (c & 63)
 		}
 	}
 	return best
+}
+
+// catScratch is one bestCat search: its feature's bins and the slices it
+// works in, kept between searches so a search allocates only the split it
+// returns.
+type catScratch struct {
+	gr               *grower
+	h, miss, total   []float64
+	k, s             int
+	parent           float64
+	present, ord     []int
+	left, right, cum []float64
+	best             split
+	bestLeft         []float64
+	bestSet          []int
+}
+
+var catScratches = sync.Pool{New: func() any { return new(catScratch) }}
+
+// grow returns b with length n, reusing its memory when it is enough.
+func grow(b []float64, n int) []float64 {
+	if cap(b) < n {
+		return make([]float64, n)
+	}
+	return b[:n]
+}
+
+// cat is category c's bin.
+func (sc *catScratch) cat(c int) []float64 { return sc.h[(c+1)*sc.s : (c+2)*sc.s] }
+
+// order sorts the present categories by output o's gradient over hessian.
+func (sc *catScratch) order(o int) []int {
+	sc.ord = append(sc.ord[:0], sc.present...)
+	k := sc.k
+	slices.SortStableFunc(sc.ord, func(a, b int) int {
+		ea, eb := sc.cat(a), sc.cat(b)
+		ra, rb := ea[o]/(ea[k+o]+catSmooth), eb[o]/(eb[k+o]+catSmooth)
+		switch {
+		case ra < rb:
+			return -1
+		case ra > rb:
+			return 1
+		}
+		return 0
+	})
+	return sc.ord
+}
+
+// both tries set, whose sums are in cum, with the missing rows on either
+// side, or on the right when there are none.
+func (sc *catScratch) both(set []int) {
+	if sc.miss[2*sc.k] > 0 {
+		sc.try(set, true)
+		sc.try(set, false)
+	} else {
+		sc.try(set, false)
+	}
+}
+
+// try keeps set as the best split so far if it is.
+func (sc *catScratch) try(set []int, missLeft bool) {
+	gr, k, s := sc.gr, sc.k, sc.s
+	cfg := gr.cfg
+	left, right := sc.left, sc.right
+	for i := range s {
+		left[i] = sc.cum[i]
+		if missLeft {
+			left[i] += sc.miss[i]
+		}
+		right[i] = sc.total[i] - left[i]
+	}
+	if left[2*k] < float64(cfg.minLeaf) || right[2*k] < float64(cfg.minLeaf) {
+		return
+	}
+	var wl, wr, score float64
+	for o := range k {
+		wl += left[k+o]
+		wr += right[k+o]
+		score += left[o]*left[o]/(left[k+o]+cfg.l2) + right[o]*right[o]/(right[k+o]+cfg.l2)
+	}
+	if gr.regularized() {
+		score = gr.sides(left) + gr.sides(right)
+	}
+	if wl < cfg.minWeight || wr < cfg.minWeight {
+		return
+	}
+	if g := score - sc.parent; g > sc.best.gain {
+		sc.best = split{gain: g, feature: sc.best.feature, missLeft: missLeft}
+		sc.bestLeft = append(sc.bestLeft[:0], left[:2*k]...)
+		sc.bestSet = append(sc.bestSet[:0], set...)
+	}
 }
