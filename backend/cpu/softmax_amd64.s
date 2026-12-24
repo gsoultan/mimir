@@ -822,14 +822,19 @@ exp2AVX512_done:
 	RET
 
 // func addVVAVX512(dst *float32, a *float32, b *float32, n int)
-// Requires: AVX, AVX512F
-TEXT ·addVVAVX512(SB), NOSPLIT, $0-32
-	MOVQ dst+0(FP), AX
-	MOVQ a+8(FP), CX
-	MOVQ b+16(FP), DX
-	MOVQ n+24(FP), BX
-	CMPQ BX, $0x00000040
-	JL   addVVAVX512_one
+// Requires: AVX, AVX512F, SSE
+TEXT ·addVVAVX512(SB), NOSPLIT, $8-32
+	MOVQ    dst+0(FP), AX
+	MOVQ    a+8(FP), CX
+	MOVQ    b+16(FP), DX
+	MOVQ    n+24(FP), BX
+	STMXCSR (SP)
+	MOVL    (SP), SI
+	ORL     $0x00008040, SI
+	MOVL    SI, 4(SP)
+	LDMXCSR 4(SP)
+	CMPQ    BX, $0x00000040
+	JL      addVVAVX512_one
 
 addVVAVX512_wide:
 	VMOVUPS (CX), Z0
@@ -864,17 +869,23 @@ addVVAVX512_one:
 	JMP     addVVAVX512_one
 
 addVVAVX512_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
 // func addVSAVX512(dst *float32, a *float32, s float32, n int)
 // Requires: AVX, AVX512F, SSE
-TEXT ·addVSAVX512(SB), NOSPLIT, $0-32
+TEXT ·addVSAVX512(SB), NOSPLIT, $8-32
 	MOVQ         dst+0(FP), AX
 	MOVQ         a+8(FP), CX
 	MOVSS        s+16(FP), X0
 	VBROADCASTSS X0, Z0
 	MOVQ         n+24(FP), DX
+	STMXCSR      (SP)
+	MOVL         (SP), BX
+	ORL          $0x00008040, BX
+	MOVL         BX, 4(SP)
+	LDMXCSR      4(SP)
 	CMPQ         DX, $0x00000040
 	JL           addVSAVX512_one
 
@@ -904,18 +915,24 @@ addVSAVX512_one:
 	JMP     addVSAVX512_one
 
 addVSAVX512_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
 // func mulVVAVX512(dst *float32, a *float32, b *float32, n int)
-// Requires: AVX, AVX512F
-TEXT ·mulVVAVX512(SB), NOSPLIT, $0-32
-	MOVQ dst+0(FP), AX
-	MOVQ a+8(FP), CX
-	MOVQ b+16(FP), DX
-	MOVQ n+24(FP), BX
-	CMPQ BX, $0x00000040
-	JL   mulVVAVX512_one
+// Requires: AVX, AVX512F, SSE
+TEXT ·mulVVAVX512(SB), NOSPLIT, $8-32
+	MOVQ    dst+0(FP), AX
+	MOVQ    a+8(FP), CX
+	MOVQ    b+16(FP), DX
+	MOVQ    n+24(FP), BX
+	STMXCSR (SP)
+	MOVL    (SP), SI
+	ORL     $0x00008040, SI
+	MOVL    SI, 4(SP)
+	LDMXCSR 4(SP)
+	CMPQ    BX, $0x00000040
+	JL      mulVVAVX512_one
 
 mulVVAVX512_wide:
 	VMOVUPS (CX), Z0
@@ -950,17 +967,23 @@ mulVVAVX512_one:
 	JMP     mulVVAVX512_one
 
 mulVVAVX512_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
 // func mulVSAVX512(dst *float32, a *float32, s float32, n int)
 // Requires: AVX, AVX512F, SSE
-TEXT ·mulVSAVX512(SB), NOSPLIT, $0-32
+TEXT ·mulVSAVX512(SB), NOSPLIT, $8-32
 	MOVQ         dst+0(FP), AX
 	MOVQ         a+8(FP), CX
 	MOVSS        s+16(FP), X0
 	VBROADCASTSS X0, Z0
 	MOVQ         n+24(FP), DX
+	STMXCSR      (SP)
+	MOVL         (SP), BX
+	ORL          $0x00008040, BX
+	MOVL         BX, 4(SP)
+	LDMXCSR      4(SP)
 	CMPQ         DX, $0x00000040
 	JL           mulVSAVX512_one
 
@@ -990,6 +1013,7 @@ mulVSAVX512_one:
 	JMP     mulVSAVX512_one
 
 mulVSAVX512_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
@@ -1765,14 +1789,19 @@ exp2AVX2_done:
 	RET
 
 // func addVVAVX2(dst *float32, a *float32, b *float32, n int)
-// Requires: AVX
-TEXT ·addVVAVX2(SB), NOSPLIT, $0-32
-	MOVQ dst+0(FP), AX
-	MOVQ a+8(FP), CX
-	MOVQ b+16(FP), DX
-	MOVQ n+24(FP), BX
-	CMPQ BX, $0x00000020
-	JL   addVVAVX2_one
+// Requires: AVX, SSE
+TEXT ·addVVAVX2(SB), NOSPLIT, $8-32
+	MOVQ    dst+0(FP), AX
+	MOVQ    a+8(FP), CX
+	MOVQ    b+16(FP), DX
+	MOVQ    n+24(FP), BX
+	STMXCSR (SP)
+	MOVL    (SP), SI
+	ORL     $0x00008040, SI
+	MOVL    SI, 4(SP)
+	LDMXCSR 4(SP)
+	CMPQ    BX, $0x00000020
+	JL      addVVAVX2_one
 
 addVVAVX2_wide:
 	VMOVUPS (CX), Y0
@@ -1807,17 +1836,23 @@ addVVAVX2_one:
 	JMP     addVVAVX2_one
 
 addVVAVX2_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
 // func addVSAVX2(dst *float32, a *float32, s float32, n int)
 // Requires: AVX, AVX2, SSE
-TEXT ·addVSAVX2(SB), NOSPLIT, $0-32
+TEXT ·addVSAVX2(SB), NOSPLIT, $8-32
 	MOVQ         dst+0(FP), AX
 	MOVQ         a+8(FP), CX
 	MOVSS        s+16(FP), X0
 	VBROADCASTSS X0, Y0
 	MOVQ         n+24(FP), DX
+	STMXCSR      (SP)
+	MOVL         (SP), BX
+	ORL          $0x00008040, BX
+	MOVL         BX, 4(SP)
+	LDMXCSR      4(SP)
 	CMPQ         DX, $0x00000020
 	JL           addVSAVX2_one
 
@@ -1847,18 +1882,24 @@ addVSAVX2_one:
 	JMP     addVSAVX2_one
 
 addVSAVX2_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
 // func mulVVAVX2(dst *float32, a *float32, b *float32, n int)
-// Requires: AVX
-TEXT ·mulVVAVX2(SB), NOSPLIT, $0-32
-	MOVQ dst+0(FP), AX
-	MOVQ a+8(FP), CX
-	MOVQ b+16(FP), DX
-	MOVQ n+24(FP), BX
-	CMPQ BX, $0x00000020
-	JL   mulVVAVX2_one
+// Requires: AVX, SSE
+TEXT ·mulVVAVX2(SB), NOSPLIT, $8-32
+	MOVQ    dst+0(FP), AX
+	MOVQ    a+8(FP), CX
+	MOVQ    b+16(FP), DX
+	MOVQ    n+24(FP), BX
+	STMXCSR (SP)
+	MOVL    (SP), SI
+	ORL     $0x00008040, SI
+	MOVL    SI, 4(SP)
+	LDMXCSR 4(SP)
+	CMPQ    BX, $0x00000020
+	JL      mulVVAVX2_one
 
 mulVVAVX2_wide:
 	VMOVUPS (CX), Y0
@@ -1893,17 +1934,23 @@ mulVVAVX2_one:
 	JMP     mulVVAVX2_one
 
 mulVVAVX2_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
 // func mulVSAVX2(dst *float32, a *float32, s float32, n int)
 // Requires: AVX, AVX2, SSE
-TEXT ·mulVSAVX2(SB), NOSPLIT, $0-32
+TEXT ·mulVSAVX2(SB), NOSPLIT, $8-32
 	MOVQ         dst+0(FP), AX
 	MOVQ         a+8(FP), CX
 	MOVSS        s+16(FP), X0
 	VBROADCASTSS X0, Y0
 	MOVQ         n+24(FP), DX
+	STMXCSR      (SP)
+	MOVL         (SP), BX
+	ORL          $0x00008040, BX
+	MOVL         BX, 4(SP)
+	LDMXCSR      4(SP)
 	CMPQ         DX, $0x00000020
 	JL           mulVSAVX2_one
 
@@ -1933,6 +1980,7 @@ mulVSAVX2_one:
 	JMP     mulVSAVX2_one
 
 mulVSAVX2_done:
+	LDMXCSR (SP)
 	VZEROUPPER
 	RET
 
