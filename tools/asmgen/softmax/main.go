@@ -183,6 +183,12 @@ const unroll = 4
 // vector from the pointers, unroll vectors at a time while there are as
 // many.
 func elementLoop(v isa, name string, ptrs []Register, n Register, body func(disp int)) {
+	elementLoopThen(v, name, ptrs, n, body, nil)
+}
+
+// elementLoopThen is elementLoop that calls done, if set, before it
+// returns.
+func elementLoopThen(v isa, name string, ptrs []Register, n Register, body func(disp int), done func()) {
 	step := unroll * v.lanes
 	CMPQ(n, U32(step))
 	JL(LabelRef(name + "_one"))
@@ -206,8 +212,30 @@ func elementLoop(v isa, name string, ptrs []Register, n Register, body func(disp
 	SUBQ(U32(v.lanes), n)
 	JMP(LabelRef(name + "_one"))
 	Label(name + "_done")
+	if done != nil {
+		done()
+	}
 	VZEROUPPER()
 	RET()
+}
+
+// flushDenormals sets the MXCSR's flush-to-zero and denormals-are-zero
+// bits for the rest of the routine and returns a function that puts the
+// caller's MXCSR back. Products and sums of numbers below float32's
+// smallest normal, which an optimizer's moments of a gradient that has
+// stopped reach as they decay, run tens of times slower than normal ones
+// on x86 when the processor handles them in microcode; flushed, they are
+// 0, as on GPUs and as PyTorch's set_flush_denormal(True) makes them.
+// The MXCSR belongs to the thread, so it is restored before returning.
+func flushDenormals() func() {
+	saved := AllocLocal(8)
+	STMXCSR(saved)
+	t := GP32()
+	MOVL(saved, t)
+	ORL(U32(0x8040), t)
+	MOVL(t, saved.Offset(4))
+	LDMXCSR(saved.Offset(4))
+	return func() { LDMXCSR(saved) }
 }
 
 var opNouns = map[string]string{"add": "sums", "mul": "products", "max": "maxima, NaN where either is NaN,"}
@@ -221,7 +249,11 @@ func binaryVV(v isa, op string) {
 	pa := Load(Param("a"), GP64())
 	pb := Load(Param("b"), GP64())
 	n := Load(Param("n"), GP64())
-	elementLoop(v, name, []Register{pd, pa, pb}, n, func(disp int) {
+	var done func()
+	if op != "max" {
+		done = flushDenormals()
+	}
+	elementLoopThen(v, name, []Register{pd, pa, pb}, n, func(disp int) {
 		x := v.vec()
 		VMOVUPS(Mem{Base: pa, Disp: disp}, x)
 		if op != "max" {
@@ -235,7 +267,7 @@ func binaryVV(v isa, op string) {
 			x = m
 		}
 		VMOVUPS(x, Mem{Base: pd, Disp: disp})
-	})
+	}, done)
 }
 
 func binaryVS(v isa, op string) {
@@ -247,12 +279,16 @@ func binaryVS(v isa, op string) {
 	pa := Load(Param("a"), GP64())
 	sv := broadcast(v, "s")
 	n := Load(Param("n"), GP64())
-	elementLoop(v, name, []Register{pd, pa}, n, func(disp int) {
+	var done func()
+	if op != "max" {
+		done = flushDenormals()
+	}
+	elementLoopThen(v, name, []Register{pd, pa}, n, func(disp int) {
 		x := v.vec()
 		// With a as the second source, a maximum is NaN where a is.
 		arith(op, Mem{Base: pa, Disp: disp}, sv, x)
 		VMOVUPS(x, Mem{Base: pd, Disp: disp})
-	})
+	}, done)
 }
 
 // fillVS emits dst[i] = s.
