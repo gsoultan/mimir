@@ -1,0 +1,24 @@
+[package]
+name = "mimir"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+description = "Machine learning for Rust: tables, networks and language models."
+license = "Apache-2.0"
+repository = "https://github.com/gsoultan/mimir"
+readme = "README.md"
+publish = false
+
+[dependencies]
+# The engine. It is not on crates.io, so a commit is pinned; take a newer
+# one when ferrostat has something mimir needs.
+ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "ca6bb18031efeeeafa57e86b26136ad9c1131a6a" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
