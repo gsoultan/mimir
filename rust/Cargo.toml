@@ -12,7 +12,7 @@ publish = false
 [dependencies]
 # The engine. It is not on crates.io, so a commit is pinned; take a newer
 # one when ferrostat has something mimir needs.
-ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "ca6bb18031efeeeafa57e86b26136ad9c1131a6a" }
+ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "3c844162f8d6704145f482318e67e5a64891e33a" }
 
 [lints.rust]
 unsafe_code = "forbid"
