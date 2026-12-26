@@ -93,6 +93,8 @@ jobs:
           lib=$RUNNER_TEMP/rocm/triton/third_party/rocm/lib
           MIMIR_HIPRTC=$lib/libamdhip64.so LD_LIBRARY_PATH=$lib go test -count=1 -timeout=30m -v -run HIPRTC ./backend/rocm
 
+  # Modal bills each run, so it takes a change to the CUDA backend, to what it
+  # is built on, or to the scripts that test it.
   cuda:
     name: GPU (CUDA on a Modal T4)
     runs-on: ubuntu-latest
@@ -103,10 +105,29 @@ jobs:
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: look for changes to the GPU code
+        id: changes
+        env:
+          # A pull request is checked out merged into its base.
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          run=false
+          if ! files=$(git diff --name-only "$BASE" HEAD); then
+            echo "::warning::could not tell what changed, so the CUDA tests did not run"
+          elif grep -E '^(backend/([^/]+\.go|cuda/.*|internal/.*)|ci/cuda/.*)$' <<<"$files"; then
+            run=true
+          else
+            echo "no GPU code changed, so the CUDA tests do not run"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
+        if: steps.changes.outputs.run == 'true'
         with:
           python-version: '3.12'
       - name: tests and benchmarks on the GPU
+        if: steps.changes.outputs.run == 'true'
         run: |
           if [ -z "$MODAL_TOKEN_ID" ]; then
             echo "::warning::no MODAL_TOKEN_ID and MODAL_TOKEN_SECRET secrets, so the CUDA tests did not run"
