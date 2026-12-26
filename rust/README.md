@@ -17,7 +17,8 @@ mimir = { git = "https://github.com/gsoultan/mimir" }
 | `tabular` | `linalg::Matrix` for tables, `preprocessing` for splits and folds |
 | `optim` | in `nn` |
 | `io` (`.mim` files) | `model` |
-| `backend` (CUDA, HIP, Metal), `nn` sharding and placement | not yet: the CPU only |
+| `backend` (CUDA, HIP, Metal) | `backend`: a default device for networks and language models; boosted trees take theirs by `.device(…)` |
+| `nn` sharding and placement | not yet |
 
 Names follow Rust, not Go: `tree.GradientBoosting(ctx, d, task, tree.Trees(100))`
 is `tree::GradientBoostingRegressor::new(100).fit(&x, &y, &mut rng)`.

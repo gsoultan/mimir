@@ -17,7 +17,7 @@
 #![allow(clippy::unwrap_used)]
 
 use mimir::prelude::*;
-use mimir::{bayes, cluster, decompose, linear, metrics, neighbors, svm, tree};
+use mimir::{backend::Device, bayes, cluster, decompose, linear, metrics, neighbors, svm, tree};
 
 /// Two groups of rows, three apart in every column.
 fn table() -> (Matrix, Vec<usize>) {
@@ -77,4 +77,18 @@ fn bad_tables_are_errors() {
     let r: Result<_, mimir::Error> =
         tree::GradientBoostingRegressor::new(2).fit(&x, &[0.0, 1.0], &mut Rng::seed_from_u64(1));
     assert!(r.is_err());
+}
+
+#[test]
+fn boosted_trees_take_lines_and_a_device() {
+    let x = Matrix::from_vec(400, 1, (0..400).map(f64::from).collect()).unwrap();
+    let y: Vec<f64> = (0..400).map(|i| 2.0 * f64::from(i)).collect();
+    let m = tree::GradientBoostingRegressor::new(60).linear_leaves(true);
+    let fit = |m: tree::GradientBoostingRegressor| m.fit(&x, &y, &mut Rng::seed_from_u64(1));
+    let p = fit(m.clone().device(Device::Cpu)).unwrap().predict(&x);
+    let off = |(p, y): (&f64, &f64)| (p - y).abs();
+    let worst = p.unwrap().iter().zip(&y).map(off).fold(0.0, f64::max);
+    assert!(worst < 4.0, "{worst}");
+    // A device that is not there is an error.
+    assert!(fit(m.device(Device::Cuda(99))).is_err());
 }
