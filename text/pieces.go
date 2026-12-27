@@ -130,15 +130,33 @@ func LearnPieces(texts []string, size int) Pieces {
 		}
 		add(c, low)
 	}
-	// Pairs, how often each comes and the words it comes in.
+	syms := make([][]string, len(words))
+	weights := make([]int, len(words))
+	for i, w := range words {
+		syms[i], weights[i] = w.syms, w.count
+	}
+	for rank, m := range LearnMerges(syms, weights, size-len(p.Tokens)) {
+		add(m[0]+m[1], -float64(rank))
+	}
+	return p
+}
+
+// LearnMerges learns byte-pair merges from words, each a run of symbols
+// that comes counts[i] times: at most n times, the pair of symbols that
+// stands side by side most often in the words is merged into one symbol
+// wherever it stands, the commonest first and, of pairs as common, the
+// one whose merge sorts first. A pair seen once is never merged. It
+// returns the merges in the order they were made, the order of their
+// ranks; words is changed to the merged symbols.
+func LearnMerges(words [][]string, counts []int, n int) [][2]string {
 	type pair [2]string
 	pairs := map[pair]int{}
 	where := map[pair]map[int]bool{}
 	count := func(i, sign int) {
 		w := words[i]
-		for j := 0; j+1 < len(w.syms); j++ {
-			k := pair{w.syms[j], w.syms[j+1]}
-			pairs[k] += sign * w.count
+		for j := 0; j+1 < len(w); j++ {
+			k := pair{w[j], w[j+1]}
+			pairs[k] += sign * counts[i]
 			if sign > 0 {
 				if where[k] == nil {
 					where[k] = map[int]bool{}
@@ -150,31 +168,32 @@ func LearnPieces(texts []string, size int) Pieces {
 	for i := range words {
 		count(i, 1)
 	}
-	for rank := 0; len(p.Tokens) < size; rank++ {
+	var out [][2]string
+	for len(out) < n {
 		var best pair
-		n := 1 // a pair seen once isn't worth a token
+		most := 1 // a pair seen once isn't worth a symbol
 		for k, c := range pairs {
-			if c > n || c == n && n > 1 && (k[0]+k[1] < best[0]+best[1] || k[0]+k[1] == best[0]+best[1] && k[0] < best[0]) {
-				best, n = k, c
+			if c > most || c == most && most > 1 && (k[0]+k[1] < best[0]+best[1] || k[0]+k[1] == best[0]+best[1] && k[0] < best[0]) {
+				best, most = k, c
 			}
 		}
-		if n <= 1 {
+		if most <= 1 {
 			break
 		}
 		merged := best[0] + best[1]
 		for i := range where[best] {
 			count(i, -1)
-			w := &words[i]
-			out := w.syms[:0:0]
-			for j := 0; j < len(w.syms); j++ {
-				if j+1 < len(w.syms) && w.syms[j] == best[0] && w.syms[j+1] == best[1] {
-					out = append(out, merged)
+			w := words[i]
+			next := w[:0:0]
+			for j := 0; j < len(w); j++ {
+				if j+1 < len(w) && w[j] == best[0] && w[j+1] == best[1] {
+					next = append(next, merged)
 					j++
 				} else {
-					out = append(out, w.syms[j])
+					next = append(next, w[j])
 				}
 			}
-			w.syms = out
+			words[i] = next
 			count(i, 1)
 		}
 		delete(where, best)
@@ -184,7 +203,7 @@ func LearnPieces(texts []string, size int) Pieces {
 				delete(where, k)
 			}
 		}
-		add(merged, -float64(rank))
+		out = append(out, [2]string(best))
 	}
-	return p
+	return out
 }
