@@ -49,6 +49,15 @@ pub use ferrostat::{
     random, recommend, rl, rules, survival, tensor, text, train, vision,
 };
 
+/// Where models compute: the processor, or a GPU by CUDA, ROCm or Metal.
+///
+/// `set_default_device` is for networks and language models. Boosted trees
+/// take a device of their own, as in
+/// `GradientBoostingRegressor::new(100).device(Device::Metal)`.
+pub mod backend {
+    pub use ferrostat::engine::{default_device, set_default_device, Device};
+}
+
 /// Decision trees, random forests, boosted trees and isolation forests.
 pub mod tree {
     pub use ferrostat::ml::{
