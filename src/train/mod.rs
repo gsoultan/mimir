@@ -50,6 +50,7 @@ mod checkpoint;
 mod parallel;
 mod sharded;
 
+pub use checkpoint::{load_checkpoint, save_checkpoint};
 pub use parallel::Replica;
 pub use sharded::{Divisible, Layouts, Sharded};
 

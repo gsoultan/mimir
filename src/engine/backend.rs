@@ -250,7 +250,7 @@ impl Backend for Cpu {
     fn alloc(&self, n: usize) -> Result<Buf> {
         let mut v = Vec::new();
         v.try_reserve_exact(n)
-            .map_err(|_| StatError::InvalidParameter("out of memory"))?;
+            .map_err(|_| StatError::MemoryBudget)?;
         v.resize(n, 0.0);
         Ok(Buf::Own(v))
     }
@@ -841,7 +841,7 @@ fn matmul(a: &[f32], va: &View, b: &[f32], vb: &View, out: &mut [f32]) -> Result
         }
     });
     if failed.into_inner() {
-        return Err(StatError::InvalidParameter("out of memory"));
+        return Err(StatError::MemoryBudget);
     }
     Ok(())
 }

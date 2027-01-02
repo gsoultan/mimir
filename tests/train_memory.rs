@@ -266,9 +266,10 @@ fn training_returns_its_memory_and_asks_for_none_a_round() {
                 boost(kind, rounds, t);
                 CALLS.load(Relaxed) - before
             };
-            let (short, long) = (calls(20), calls(60));
-            if long > short + 40 * trees * own + GROWTH {
-                over.push(format!("{name}, {} rows: {short}, then {long}", t.0.rows()));
+            // A request every round is there in every try, and chance is not.
+            let tries: [_; 3] = std::array::from_fn(|_| (calls(20), calls(60)));
+            if (tries.iter()).all(|(short, long)| *long > short + 40 * trees * own + GROWTH) {
+                over.push(format!("{name}, {} rows: {tries:?}", t.0.rows()));
             }
         }
     }

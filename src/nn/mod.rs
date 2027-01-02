@@ -789,7 +789,7 @@ fn as_go_drops<T: Float>(tape: &mut Tape<T>, x: Var, p: f64, seed: u64) -> Resul
             T::ZERO
         }
     })?;
-    tape.mul(x, mask)
+    tape.dropped(x, mask, p)
 }
 
 impl<T: Float> Module<T> for Dropout {
@@ -810,7 +810,7 @@ impl<T: Float> Module<T> for Dropout {
                 keep
             }
         })?;
-        tape.mul(x, mv)
+        tape.dropped(x, mv, p)
     }
     fn set_training(&mut self, on: bool) {
         self.training = on;

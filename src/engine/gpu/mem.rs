@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 const SHORT: StatError = StatError::InvalidParameter("kernel input missing");
-const FULL: StatError = StatError::InvalidParameter("out of memory");
+const FULL: StatError = StatError::MemoryBudget;
 
 /// Words of a device's memory.
 pub(in crate::engine) struct Mem {

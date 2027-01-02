@@ -376,7 +376,7 @@ pub fn stratified_k_fold(
 /// ```
 /// use mimir::ml::{LinearRegression, Predict};
 /// use mimir::preprocessing::{cross_validate, take, take_rows};
-/// use mimir::Matrix;
+/// use mimir::linalg::Matrix;
 ///
 /// let x = Matrix::from_vec(40, 1, (0..40).map(f64::from).collect())?;
 /// let y: Vec<f64> = (0..40).map(|i| 3.0 * f64::from(i) + 1.0).collect();

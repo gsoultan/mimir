@@ -18,6 +18,26 @@ to v0.6.0, whose code stays under its tags.
 - [`docs/FROM_GO.md`](docs/FROM_GO.md) lists all 1,498 public functions, methods and types
   of Go mimir v0.6.0 with their place in this crate. `cargo doc` checks the links.
 
+## Unreleased: training over several GPUs, like training on one
+
+`train::Sharded` now does what a tape and an optimizer do, on one GPU or several.
+
+- **Answers on the devices**: `also_ask` adds a recording in inference mode, and `ask` runs it
+  with the weights and the running averages as they are at that moment.
+- **Dropout**: every step has masks of its own, drawn on the devices. `set_seed` chooses them.
+- **Averages without learning**: `average` lets batch normalization see a batch, with a
+  momentum for that call, and changes no weight.
+- **Batches in parts**: `step_in_parts` adds up the gradients of several batches and takes one
+  step, for a batch that the devices have no room for.
+- **Groups of parameters**: `Sharded::grouped` gives each group an optimizer, a rate and a
+  limit for its gradients. `set_group_lr` changes the rate of one.
+- **Going on**: `take` and `take_states` put weights, an optimizer and averages back on the
+  devices and keep every plan. Training then goes on to the last bit.
+- **Checkpoints**: `train::save_checkpoint` and `train::load_checkpoint` read and write the
+  files of `Trainer`.
+- **Out of memory has an error of its own**: `StatError::MemoryBudget`, both for a limit that
+  you set and for a device that is full. It was `InvalidParameter`.
+
 ## Unreleased: everything that Go mimir does
 
 Go mimir could do some things that this crate could not. It now can.

@@ -522,7 +522,7 @@ impl Mesh {
     ///
     /// [`StatError::DimensionMismatch`] if `shape` does not hold `v.len()`
     /// elements, [`StatError::InvalidParameter`] if it does not split as
-    /// `spec` says or past the memory limit.
+    /// `spec` says, [`StatError::MemoryBudget`] past the memory limit.
     pub fn shard(&mut self, v: &[f32], shape: &[usize], spec: &Spec) -> Result<Lazy> {
         self.shard_as(v, DType::F32, shape, spec)
     }
@@ -1099,6 +1099,23 @@ impl Mesh {
             }
         }
         Ok(())
+    }
+
+    /// Moves every seed that `step` draws random numbers from on by `by`, so
+    /// that it draws others.
+    pub(crate) fn reseed(&self, step: &mut MeshStep, by: u64) {
+        for (rank, g) in step.graphs.iter_mut().enumerate() {
+            for n in &mut g.nodes {
+                if let Op::Rand { seed, .. } = &mut n.op {
+                    *seed = seed.wrapping_add(by);
+                }
+            }
+            for stage in &mut step.plans {
+                if let Some(p) = stage.get_mut(rank) {
+                    p.fill(g);
+                }
+            }
+        }
     }
 
     /// Gives back the memory a recorded step keeps for what it computes on

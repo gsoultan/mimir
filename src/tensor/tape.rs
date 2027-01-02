@@ -25,8 +25,8 @@ pub(crate) mod sample;
 mod transform;
 
 pub use conv::{Conv1d, Conv3d};
-pub(crate) use record::Norm;
 pub use record::Recorded;
+pub(crate) use record::{Aim, Fixed, Norm};
 pub use transform::{CheckpointFn, GradientFn, ScanFn};
 
 use std::sync::Arc;
@@ -411,6 +411,8 @@ pub struct Tape<T: Float = f32> {
     wide: Vec<T::Wide>,
     /// Scratch for the Fourier transforms.
     waves: Vec<f64>,
+    /// The masks of dropout, each with the share of values it drops.
+    masks: Vec<(usize, f64)>,
     /// Values collected by `vmap` and `scan`.
     batch: Vec<Var>,
     /// The tape checkpointed functions run on.
@@ -846,6 +848,7 @@ impl<T: Float> Tape<T> {
             store: Vec::new(),
             wide: Vec::new(),
             waves: Vec::new(),
+            masks: Vec::new(),
             batch: Vec::new(),
             sub: None,
             budget: usize::MAX,
@@ -1041,6 +1044,13 @@ impl<T: Float> Tape<T> {
         Ok(self.push(shape, buf, Op::Leaf, false))
     }
 
+    /// `a` times `mask`, which drops a share `p` of the values and makes up
+    /// for it: where the steps are taken elsewhere, each draws another.
+    pub(crate) fn dropped(&mut self, a: Var, mask: Var, p: f64) -> Result<Var> {
+        self.masks.push((mask.0, p));
+        self.mul(a, mask)
+    }
+
     /// A leaf that is not a parameter (dropped by `reset`), with or
     /// without a gradient.
     pub fn leaf(&mut self, t: Tensor<T>, requires_grad: bool) -> Var {
@@ -1199,6 +1209,7 @@ impl<T: Float> Tape<T> {
         self.frozen.clear();
         self.consts.clear();
         self.store.clear();
+        self.masks.clear();
         if self.budget != usize::MAX {
             self.held = self.count();
         }

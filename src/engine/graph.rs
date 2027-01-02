@@ -668,7 +668,7 @@ impl Engine {
     ///
     /// [`StatError::DimensionMismatch`] if `shape` does not hold
     /// `v.len()` elements, [`StatError::InvalidParameter`] past 8
-    /// dimensions or the memory limit.
+    /// dimensions, [`StatError::MemoryBudget`] past the memory limit.
     pub fn data(&mut self, v: &[f32], shape: &[usize]) -> Result<Lazy> {
         let t = self.leaf(DType::F32, v.len(), shape)?;
         self.set(t, v)?;
@@ -728,7 +728,7 @@ impl Engine {
     /// # Errors
     ///
     /// [`StatError::InvalidParameter`] if they do not lie in the file, or
-    /// past 8 dimensions or the memory limit.
+    /// past 8 dimensions, [`StatError::MemoryBudget`] past the memory limit.
     pub fn mapped(&mut self, m: &Map, at: usize, dtype: DType, shape: &[usize]) -> Result<Lazy> {
         const RANGE: StatError = StatError::InvalidParameter("the range does not lie in the file");
         let s = Dims::new(shape)?;
@@ -2526,8 +2526,8 @@ impl Engine {
     /// # Errors
     ///
     /// [`StatError::InvalidParameter`] for a stale handle, a value computed
-    /// from memory written over since, an index out of range, an integer
-    /// division by zero, or past the memory limit.
+    /// from memory written over since, an index out of range, or an
+    /// integer division by zero, [`StatError::MemoryBudget`] past the memory limit.
     pub fn realize(&mut self, targets: &[Lazy]) -> Result<()> {
         let mut r = Ok(());
         for &t in targets {

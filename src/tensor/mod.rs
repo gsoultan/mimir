@@ -63,7 +63,7 @@ pub use dual::Dual;
 pub use half::{Bf16, F16};
 pub use halves::{matmul_bf16, set_matmul_bf16};
 pub use quant::{QMatrix, QScratch, QType};
-pub(crate) use tape::Norm;
+pub(crate) use tape::{Aim, Fixed, Norm};
 pub use tape::{
     CheckpointFn, Conv1d, Conv2d, Conv3d, GradientFn, Pool2d, Recorded, ScanFn, Tape, Var,
 };

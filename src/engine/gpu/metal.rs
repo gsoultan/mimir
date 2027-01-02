@@ -33,7 +33,7 @@ use std::fmt::Write as _;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const FAILED: StatError = StatError::InvalidParameter("the GPU's driver failed");
-const FULL: StatError = StatError::InvalidParameter("out of memory");
+const FULL: StatError = StatError::MemoryBudget;
 const NONE: StatError = StatError::Unsupported("the system has no Metal device");
 const REFUSED: StatError = StatError::Unsupported("the GPU's compiler refused a kernel");
 

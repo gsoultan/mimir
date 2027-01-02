@@ -270,7 +270,7 @@ unsafe impl Send for Cu {}
 unsafe impl Sync for Cu {}
 
 const FAILED: StatError = StatError::InvalidParameter("the GPU's driver failed");
-const FULL: StatError = StatError::InvalidParameter("out of memory");
+const FULL: StatError = StatError::MemoryBudget;
 
 fn check(r: c_int) -> Result<()> {
     match r {

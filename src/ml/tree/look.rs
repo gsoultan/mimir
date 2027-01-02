@@ -23,12 +23,11 @@ use super::grow::{Tree, LEAF, NO_SET};
 /// ```
 /// use mimir::linalg::Matrix;
 /// use mimir::ml::{DecisionTreeRegressor, Question, TreeNode};
-/// use mimir::random::Rng;
 ///
 /// # fn main() -> mimir::Result<()> {
 /// let x = Matrix::from_rows(&[vec![1.0], vec![2.0], vec![8.0], vec![9.0]])?;
 /// let y = [0.0, 0.0, 5.0, 5.0];
-/// let m = DecisionTreeRegressor::new().fit(&x, &y, &mut Rng::seed_from_u64(1))?;
+/// let m = DecisionTreeRegressor::new().fit(&x, &y)?;
 /// let tree = m.trees().next().expect("one tree");
 /// let Some(TreeNode::Split { question, right, .. }) = tree.node(0) else {
 ///     panic!("the root splits");

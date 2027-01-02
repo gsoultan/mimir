@@ -160,18 +160,18 @@ impl Recorded {
     }
 
     fn graph<T: Float>(&self, tape: &Tape<T>) -> Result<Builder> {
-        Ok(self.scribed(tape, false)?.0)
+        Ok(self.scribed(tape, Aim::File)?.0)
     }
 
-    /// The file of a step of training, in which batch normalizations learn:
-    /// each gives the mean and variance of a batch by channel, as outputs
-    /// after the network's own.
-    pub(crate) fn step_of<T: Float>(&self, tape: &Tape<T>) -> Result<(Vec<u8>, Vec<Norm>)> {
-        let (b, norms) = self.scribed(tape, true)?;
-        Ok((b.to_mim()?, norms))
+    /// The file of a pass over several devices, with what differs from one
+    /// pass to the next.
+    pub(crate) fn step_of<T: Float>(&self, tape: &Tape<T>, aim: Aim) -> Result<StepFile> {
+        let (b, mut of) = self.scribed(tape, aim)?;
+        of.bytes = b.to_mim()?;
+        Ok(of)
     }
 
-    fn scribed<T: Float>(&self, tape: &Tape<T>, learn: bool) -> Result<(Builder, Vec<Norm>)> {
+    fn scribed<T: Float>(&self, tape: &Tape<T>, aim: Aim) -> Result<(Builder, StepFile)> {
         if T::DUAL {
             return Err(StatError::Unsupported("files of numbers with a tangent"));
         }
@@ -183,7 +183,7 @@ impl Recorded {
             taken: self.names.iter().map(|(n, _)| n.clone()).collect(),
         };
         let mut s = Scribe::new(tape);
-        s.learn = learn;
+        s.aim = aim;
         for (name, v) in &self.inputs {
             tape.node(*v)?;
             let dims = s.dims(v.0)?;
@@ -221,7 +221,13 @@ impl Recorded {
                 out.b.output(&format!("batch.{i}.{of}"), *v)?;
             }
         }
-        Ok((out.b, s.norms.into_iter().map(|n| n.0).collect()))
+        let of = StepFile {
+            bytes: Vec::new(),
+            norms: s.norms.into_iter().map(|n| n.0).collect(),
+            masks: s.masks,
+            fixed: s.fixed,
+        };
+        Ok((out.b, of))
     }
 
     /// The bytes of the file.
@@ -246,6 +252,40 @@ impl Recorded {
     pub fn save<T: Float>(&self, tape: &Tape<T>, path: impl AsRef<Path>) -> Result<()> {
         self.graph(tape)?.save(path)
     }
+}
+
+/// What a file is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Aim {
+    /// Others, who know nothing of training.
+    File,
+    /// A step: batch normalizations learn, and give the mean and variance of
+    /// a batch by channel as outputs after the network's own. The masks of
+    /// dropout are inputs after its own.
+    Step,
+    /// Answers while the network trains: the running averages of batch
+    /// normalizations are inputs after the network's own.
+    Ask,
+}
+
+/// The file of a pass, and what it takes and gives besides the network's own.
+#[derive(Debug)]
+pub(crate) struct StepFile {
+    pub bytes: Vec<u8>,
+    pub norms: Vec<Norm>,
+    /// The share of values that each mask drops.
+    pub masks: Vec<f64>,
+    pub fixed: Vec<Fixed>,
+}
+
+/// A batch normalization by its running averages.
+#[derive(Debug, Clone)]
+pub(crate) struct Fixed {
+    /// Its scale, which tells it apart.
+    pub gamma: Var,
+    pub eps: f64,
+    /// The running means, then the variances.
+    pub known: Vec<f64>,
 }
 
 /// A batch normalization that learns, in the file of a step.
@@ -671,10 +711,12 @@ struct Scribe<'a, T: Float> {
     /// classes are.
     rows: Vec<(usize, V)>,
     names: Vec<(usize, &'a str)>,
-    /// Whether batch normalizations learn in the file, and those that do with
-    /// the means and variances of a batch.
-    learn: bool,
+    aim: Aim,
+    /// The batch normalizations that learn, with the means and variances of a
+    /// batch.
     norms: Vec<(Norm, [V; 2])>,
+    masks: Vec<f64>,
+    fixed: Vec<Fixed>,
 }
 
 /// Whether a graph can hold `op`.
@@ -702,14 +744,16 @@ impl<'a, T: Float> Scribe<'a, T> {
             at: vec![None; tape.nodes.len()],
             rows: Vec::new(),
             names: Vec::new(),
-            learn: false,
+            aim: Aim::File,
             norms: Vec::new(),
+            masks: Vec::new(),
+            fixed: Vec::new(),
         }
     }
 
     /// Whether the file can hold `op`.
     fn holds(&self, op: &Op<T>) -> bool {
-        has_form(op) || self.learn && matches!(op, Op::BatchNorm { .. })
+        has_form(op) || self.aim == Aim::Step && matches!(op, Op::BatchNorm { .. })
     }
 
     fn dims(&self, i: usize) -> Result<Vec<i64>> {
@@ -783,6 +827,12 @@ impl<'a, T: Float> Scribe<'a, T> {
         }
     }
 
+    /// The share of values that node `i`, a mask of dropout, drops.
+    fn mask(&self, i: usize) -> Option<f64> {
+        let all = self.tape.masks.iter().filter(|_| self.aim == Aim::Step);
+        all.clone().find(|m| m.0 == i).map(|m| m.1)
+    }
+
     /// Writes node `last` and all that it needs.
     fn write(&mut self, last: usize, out: &mut Out) -> Result<()> {
         let mut from = Vec::new();
@@ -791,6 +841,7 @@ impl<'a, T: Float> Scribe<'a, T> {
         for i in 0..=last {
             self.from(i, &mut from);
             moved[i] = self.at[i].is_some()
+                || self.mask(i).is_some()
                 || self.rows.iter().any(|r| r.0 == i)
                 || from.iter().any(|&j| moved[j]);
         }
@@ -813,7 +864,14 @@ impl<'a, T: Float> Scribe<'a, T> {
         for i in (0..=last).filter(|&i| need[i]) {
             if self.at[i].is_none() {
                 let v = match self.tape.nodes[i].op {
-                    Op::BatchNorm { train: true, .. } if self.learn => self.learned(i, out)?,
+                    Op::BatchNorm { train: true, .. } if self.aim == Aim::Step => {
+                        self.learned(i, out)?
+                    }
+                    Op::Leaf if self.mask(i).is_some() => {
+                        let name = format!("mask.{}", self.masks.len());
+                        self.masks.extend(self.mask(i));
+                        out.b.given(&name, &self.dims(i)?, DType::F32)?
+                    }
                     _ => self.node(i, out)?,
                 };
                 self.at[i] = Some(out.same(v, &self.dims(i)?)?);
@@ -866,6 +924,31 @@ impl<'a, T: Float> Scribe<'a, T> {
         out.b.two(Opcode::ADD, x, b)
     }
 
+    /// The running means of a batch normalization, and what to multiply
+    /// with, as inputs.
+    fn running(
+        &mut self,
+        gamma: usize,
+        mean: &[T],
+        inv: &[T],
+        eps: T,
+        dims: &[i64],
+        out: &mut Out,
+    ) -> Result<(V, V)> {
+        let (k, eps) = (self.fixed.len(), eps.to_f64());
+        let var = inv.iter().map(|v| v.to_f64().powi(-2) - eps);
+        self.fixed.push(Fixed {
+            gamma: Var(gamma),
+            eps,
+            known: mean.iter().map(|m| m.to_f64()).chain(var).collect(),
+        });
+        let mut put = |what| {
+            out.b
+                .given(&format!("running.{k}.{what}"), dims, DType::F32)
+        };
+        Ok((put("mean")?, put("scale")?))
+    }
+
     /// The value of node `i` as it is.
     fn held(&self, i: usize, out: &mut Out) -> Result<V> {
         let data = self.tape.data(i);
@@ -881,7 +964,7 @@ impl<'a, T: Float> Scribe<'a, T> {
             .floats(&name, shape.dims(), data.iter().map(|v| v.to_f64()))
     }
 
-    fn node(&self, i: usize, out: &mut Out) -> Result<V> {
+    fn node(&mut self, i: usize, out: &mut Out) -> Result<V> {
         let t = self.tape;
         let dims = self.dims(i)?;
         let op = &t.nodes[i].op;
@@ -1030,7 +1113,11 @@ impl<'a, T: Float> Scribe<'a, T> {
                 each[1] = c;
                 let wide = each.iter().map(|&d| int(d)).collect::<Result<Vec<_>>>()?;
                 let (mean, inv) = t.consts[at..at + 2 * c].split_at(c);
-                let (mean, inv) = (self.table(mean, &each, out)?, self.table(inv, &each, out)?);
+                let (mean, inv) = if self.aim == Aim::Ask {
+                    self.running(gamma, mean, inv, t.consts[at + 2 * c], &wide, out)?
+                } else {
+                    (self.table(mean, &each, out)?, self.table(inv, &each, out)?)
+                };
                 let x = out.b.less(self.of(x)?, mean)?;
                 let x = out.b.two(Opcode::MUL, x, inv)?;
                 let g = out.same(self.of(gamma)?, &wide)?;

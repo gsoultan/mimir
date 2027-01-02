@@ -155,7 +155,7 @@ impl Whole {
 }
 
 const INDEX: StatError = StatError::InvalidParameter("index out of range");
-const MEMORY: StatError = StatError::InvalidParameter("out of memory");
+const MEMORY: StatError = StatError::MemoryBudget;
 const SHORT: StatError = StatError::InvalidParameter("kernel input missing");
 
 /// The inputs of a kernel: their elements and shapes.

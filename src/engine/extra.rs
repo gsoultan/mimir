@@ -265,8 +265,8 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// [`StatError::InvalidParameter`] for an entry outside the matrix or
-    /// past the memory limit.
+    /// [`StatError::InvalidParameter`] for an entry outside the matrix,
+    /// [`StatError::MemoryBudget`] past the memory limit.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     pub fn pattern(&mut self, rows: usize, cols: usize, at: &[(u32, u32)]) -> Result<Pattern> {
         const BIG: StatError = StatError::InvalidParameter("the pattern is too large");
