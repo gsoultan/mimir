@@ -8,19 +8,14 @@ permissions:
   contents: write
 
 jobs:
-  goreleaser:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: '~> v2'
-          args: release --clean
+      # A pre-release if the version says so, as v1.0.0-rc.1 does.
+      - name: release notes from the merged pull requests
+        run: |
+          kind=$(grep -q -- - <<<"$GITHUB_REF_NAME" && echo --prerelease || true)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $kind
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

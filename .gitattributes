@@ -1,2 +1,10 @@
-*.go text eol=lf
+# The same bytes on every system: tests read many of these files.
+* text=auto eol=lf
+*.mim binary
+*.parquet binary
 *.safetensors binary
+*.gguf binary
+*.onnx binary
+*.bin binary
+*.gz binary
+*.ubj binary

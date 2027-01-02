@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Generate the tiny Llama models that examples/llama's tests read.
+"""Generate the tiny Llama models of testdata/llama, which tests/llama.rs reads.
 
     pip install gguf numpy
     python tools/gguf/llama.py --out /tmp/llama
     for m in spm bpe; do
-        go run github.com/gsoultan/mimir-model/cmd/mim-import -o examples/llama/testdata/$m.mim /tmp/llama/$m.gguf
-        go run github.com/gsoultan/mimir-model/cmd/mim-import -o examples/llama/testdata/$m.logits.mim /tmp/llama/$m.logits.safetensors
+        mim-import -o testdata/llama/$m.mim /tmp/llama/$m.gguf
+        mim-import -o testdata/llama/$m.logits.mim /tmp/llama/$m.logits.safetensors
     done
 
-The tests read Mimir Model files, which mim-import converts the script's
+The tests read Mimir Model files, which mim-import (of the mimir-model
+repository) converts the script's
 output to, copying the tensors byte for byte and the GGUF metadata (the
 hyperparameters and the tokenizer) as it is.
 

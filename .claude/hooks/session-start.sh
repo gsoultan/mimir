@@ -12,9 +12,11 @@ if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
     command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
     command -v serena >/dev/null || uv tool install --python 3.13 serena-agent
     command -v graphify >/dev/null || uv tool install 'graphifyy[sql]'
-    # Serena's Go support needs gopls. Put it next to the uv tools so the
-    # Serena MCP server, which gets ~/.local/bin on PATH from .mcp.json, finds it.
-    command -v gopls >/dev/null || GOBIN="$HOME/.local/bin" go install golang.org/x/tools/gopls@latest
+    # The crate needs a recent Rust, and Serena's Rust support needs rust-analyzer.
+    if command -v rustup >/dev/null; then
+      rustup toolchain install stable --no-self-update --profile minimal \
+        --component rust-analyzer --component rust-src --component clippy --component rustfmt
+    fi
   } >&2
   echo "export PATH=\"$HOME/.local/bin:\$PATH\"" >> "${CLAUDE_ENV_FILE:-/dev/null}"
 fi
