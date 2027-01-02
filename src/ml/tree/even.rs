@@ -45,7 +45,7 @@ use crate::error::{Result, StatError};
 use crate::ml::{grown, par, try_vec};
 use looma::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Rows that a step over rows takes together.
 const BLOCK: usize = 2048;
@@ -280,7 +280,7 @@ impl Asked {
 
 /// A table's columns and a grower's buffers, kept from tree to tree.
 pub(super) struct Columns {
-    columns: Vec<Mutex<Column>>,
+    columns: Vec<RwLock<Column>>,
     /// How many bins they have in all.
     bins: usize,
     /// The codes of the columns of several features.
@@ -294,8 +294,8 @@ pub(super) struct Columns {
     /// Whether all Hessians are one number.
     alike: bool,
     /// By block, its rows picked, while these are being picked.
-    blocks: Vec<Mutex<Option<Box<Picked>>>>,
-    rooms: Vec<Mutex<Room>>,
+    blocks: Vec<RwLock<Option<Box<Picked>>>>,
+    rooms: Vec<RwLock<Room>>,
     level: RwLock<Level>,
     nodes: Vec<Node>,
     /// What the last tree's nodes were asked.
@@ -387,11 +387,11 @@ impl Columns {
         let (mut blocks, mut picked) = (Vec::new(), Vec::new());
         blocks.try_reserve_exact(count).map_err(|_| TOO_LARGE)?;
         picked.try_reserve_exact(count).map_err(|_| TOO_LARGE)?;
-        blocks.extend((0..count).map(|_| Mutex::new(None)));
+        blocks.extend((0..count).map(|_| RwLock::new(None)));
         picked.extend((0..count).map(|_| Box::new(NO_ROWS)));
         Ok(Self {
             bins: columns.iter().map(|c| c.bins).sum(),
-            columns: columns.into_iter().map(Mutex::new).collect(),
+            columns: columns.into_iter().map(RwLock::new).collect(),
             joint,
             stats: try_vec(n, 0)?,
             leaves: try_vec(n, 0)?,
@@ -475,17 +475,17 @@ const END: u8 = 2;
 struct Field<'a> {
     bins: &'a Bins,
     features: &'a [u32],
-    columns: &'a [Mutex<Column>],
+    columns: &'a [RwLock<Column>],
     joint: &'a [u8],
     stats: &'a [Two],
     unit: [f64; 2],
     /// The rows' nodes, as many to a task.
-    leaves: [Mutex<&'a mut [u8]>; PARTS],
+    leaves: [RwLock<&'a mut [u8]>; PARTS],
     each: usize,
-    blocks: &'a [Mutex<Option<Box<Picked>>>],
-    rooms: &'a [Mutex<Room>],
+    blocks: &'a [RwLock<Option<Box<Picked>>>],
+    rooms: &'a [RwLock<Room>],
     level: &'a RwLock<Level>,
-    failed: Mutex<Option<StatError>>,
+    failed: RwLock<Option<StatError>>,
 }
 
 /// Takes the lock to read or to write.
@@ -516,7 +516,7 @@ impl<C: Criterion> EvenGrower<'_, C> {
     pub fn grow(&self, c: &mut Columns, features: &[u32], importance: &mut [f64]) -> Result<Tree> {
         let n = c.stats.len();
         c.rooms
-            .resize_with(looma::current_num_threads().max(1), Mutex::default);
+            .resize_with(looma::current_num_threads().max(1), RwLock::default);
         let each = n.div_ceil(BLOCK).div_ceil(PARTS).max(1) * BLOCK;
         let mut chunks = c.leaves.chunks_mut(each);
         let field = Field {
@@ -526,12 +526,12 @@ impl<C: Criterion> EvenGrower<'_, C> {
             joint: &c.joint,
             stats: &c.stats,
             unit: c.unit,
-            leaves: std::array::from_fn(|_| Mutex::new(chunks.next().unwrap_or_default())),
+            leaves: std::array::from_fn(|_| RwLock::new(chunks.next().unwrap_or_default())),
             each,
             blocks: &c.blocks,
             rooms: &c.rooms,
             level: &c.level,
-            failed: Mutex::new(None),
+            failed: RwLock::new(None),
         };
         let small = n * c.columns.len() + c.bins < WORTH;
         let (all, alike) = (c.all, c.alike);
@@ -553,7 +553,7 @@ impl<C: Criterion> EvenGrower<'_, C> {
     }
 
     /// Which codes of the question's feature go left.
-    fn goes(&self, columns: &[Mutex<Column>], q: &Found) -> [u8; 256] {
+    fn goes(&self, columns: &[RwLock<Column>], q: &Found) -> [u8; 256] {
         let f = q.feature;
         let mut goes = [0u8; 256];
         if self.bins.kinds.is_cat(f) {

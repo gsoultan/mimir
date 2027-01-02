@@ -108,22 +108,24 @@ fn steps(options: impl Fn(Trainer<'_>) -> Trainer<'_>, replicas: usize) -> usize
 #[test]
 fn epochs_do_not_allocate() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    // Windows wants a path in UTF-16, which the standard library allocates each
+    // time that a file is opened or looked at.
+    let paths = |n: usize| if cfg!(windows) { n } else { 0 };
     for shuffle in [false, true] {
         assert_eq!(count(Synthetic::new(50_000, 4, 9, 1), shuffle), 0);
         let names = ["cat", "dog", "emu"].map(String::from).to_vec();
         let path = dir.join("table_full.parquet");
         let s = ParquetShards::new([path], "kind", &Classes::Named(names)).unwrap();
-        assert_eq!(count(s, shuffle), 0);
+        let groups = s.shards();
+        let n = count(s, shuffle);
+        assert!(n <= paths(groups), "{n} for {groups} row groups");
         let csv = std::env::temp_dir().join(format!("mimir-alloc-{}.csv", std::process::id()));
         std::fs::write(&csv, format!("a,b\n{}", "1.5,2\n3e1,1\n".repeat(3000))).unwrap();
         let gz = dir.join("table.csv.gz");
         for path in [&csv, &gz] {
             let s = CsvShards::new([path; 5], "b", &Classes::Numbers).unwrap();
-            // Each epoch opens the five files again, and Windows wants their paths
-            // in UTF-16, which the standard library allocates.
-            let most = if cfg!(windows) { 5 } else { 0 };
             let n = count(s, shuffle);
-            assert!(n <= most, "{n} for {path:?}");
+            assert!(n <= paths(5), "{n} for {path:?}");
         }
         std::fs::remove_file(csv).unwrap();
     }

@@ -24,7 +24,7 @@
 
 use crate::error::{Result, StatError};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{PoisonError, RwLock, RwLockWriteGuard};
 
 /// Looks for a next step before a core lets others have its turn.
 const PATIENCE: u32 = 2048;
@@ -40,8 +40,11 @@ const CORES: usize = 64;
 
 /// Takes the lock of `m`. What a core that failed left behind is never read: its
 /// failure ends the steps.
-pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
+///
+/// It is a lock that could have readers because, on a Mac, a mutex allocates when it is
+/// first locked, and a tree has dozens of these.
+pub(super) fn lock<T>(m: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    m.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Runs `lead` with a function that takes a step: `step(what, count)` has the cores run
@@ -49,10 +52,10 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// most 2²⁴ tasks are a step, and `what` is below 255.
 ///
 /// The cores are those of a parallel call, or only this one if it is to be `alone`.
-pub(super) fn crew<R: Send>(
+pub(super) fn crew<R: Send + Sync>(
     alone: bool,
     task: impl Fn(u8, usize, usize) + Sync,
-    lead: impl FnOnce(&dyn Fn(u8, usize)) -> R + Send,
+    lead: impl FnOnce(&dyn Fn(u8, usize)) -> R + Send + Sync,
 ) -> Result<R> {
     if alone || looma::current_num_threads() <= 1 {
         return Ok(lead(&|what, count| {
@@ -64,7 +67,7 @@ pub(super) fn crew<R: Send>(
         cores: looma::current_num_threads().min(CORES),
         done: AtomicUsize::new(0),
     };
-    let (lead, out) = (Mutex::new(Some(lead)), Mutex::new(None));
+    let (lead, out) = (RwLock::new(Some(lead)), RwLock::new(None));
     looma::broadcast(|at| {
         if at.index() > 0 {
             steps.help(at.index(), &task);

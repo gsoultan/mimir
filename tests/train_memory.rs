@@ -254,7 +254,10 @@ fn training_returns_its_memory_and_asks_for_none_a_round() {
     assert!(kept.abs() < 4096, "{kept} bytes kept");
 
     // A round asks for the finished trees' memory and no more, however many
-    // the rows: the lists of trees grow now and then.
+    // the rows. The lists of trees grow now and then, and so does what each core
+    // keeps, when a tree has a wider level than all before it: which core gets to
+    // it is chance. One request a round would be 40.
+    const GROWTH: usize = 24;
     let mut over = Vec::new();
     for (kind, (name, trees, own)) in KINDS.into_iter().enumerate() {
         for t in [&few, &small, &large] {
@@ -264,7 +267,7 @@ fn training_returns_its_memory_and_asks_for_none_a_round() {
                 CALLS.load(Relaxed) - before
             };
             let (short, long) = (calls(20), calls(60));
-            if long > short + 40 * trees * own + 12 {
+            if long > short + 40 * trees * own + GROWTH {
                 over.push(format!("{name}, {} rows: {short}, then {long}", t.0.rows()));
             }
         }

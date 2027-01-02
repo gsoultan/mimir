@@ -130,7 +130,7 @@ The feature is pure Rust with no dependencies and is off by default, so it costs
 - **NaN is rejected, not propagated.** Data containing NaN gives `StatError::NaNInput`.
 - **Plain inputs.** Functions take `&[f64]`, so they work with whatever data the application already has.
 - **Reproducible randomness.** Anything random takes an explicit `Rng`, so the same seed gives the same result.
-- **Fast and allocation-free on hot paths.** Reductions never allocate; order statistics use `O(n)` selection with stack scratch for small inputs, and `*_in_place` / `*_sorted` forms avoid copies entirely. A counting-allocator test enforces this.
+- **Fast and allocation-free on hot paths.** Reductions never allocate; order statistics use `O(n)` selection with stack scratch for small inputs, and `*_in_place` / `*_sorted` forms avoid copies entirely. A counting-allocator test enforces this. On Windows the standard library still allocates a path each time that a file is opened.
 - **Only approved dependencies.** mimir uses [looma](https://crates.io/crates/looma), a zero-allocation data-parallel runtime, for multi-core loops, and `mim`, the reader and writer of [`.mim` model files](https://github.com/gsoultan/mimir-model). Neither has dependencies of its own. All the math is written from scratch.
 - **Checked against exact references.** Every expected value in the test suite is computed at 512 bits with mimir's own arbitrary-precision arithmetic and rounded once to `f64`, so the tests hold the correctly rounded answers. The generator is pure Rust; no Python or third-party tool is involved.
 

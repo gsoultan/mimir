@@ -352,9 +352,16 @@ fn a_network_for_pictures_allocates_nothing_by_the_step_or_answer() {
             ALLOCS.load(Relaxed) - before
         };
         // As many for 9 more steps, whatever the pool's threads need at first.
-        let more = (0..50).any(|_| count(1.0) == count(4.0));
+        // Windows wants a path in UTF-16, which the standard library allocates
+        // when a file is looked at and opened: for each of an epoch's 3 chapters.
+        let paths = if cfg!(windows) && from_files {
+            3 * 3 * 2
+        } else {
+            0
+        };
+        let as_many = (0..50).any(|_| count(4.0) <= count(1.0) + paths);
         assert!(
-            more,
+            as_many,
             "{} for 3 steps, {} for 12, files: {from_files}",
             count(1.0),
             count(4.0)
