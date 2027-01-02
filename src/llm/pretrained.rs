@@ -458,8 +458,7 @@ impl Pretrained {
     ///
     /// # Errors
     ///
-    /// As [`feed`](Self::feed), and before running anything if the caches
-    /// cannot hold it all.
+    /// As [`stream`](Self::stream).
     pub fn generate(
         &mut self,
         prompt: &[u32],
@@ -467,6 +466,27 @@ impl Pretrained {
         sampler: &mut Sampler,
         stop: Option<u32>,
         out: &mut Vec<u32>,
+    ) -> Result<()> {
+        self.stream(prompt, most, sampler, |t| {
+            out.push(t);
+            Some(t) != stop
+        })
+    }
+
+    /// Runs `prompt`, then draws up to `most` tokens with `sampler`, each
+    /// fed back in, and gives each to `next` as soon as it is drawn: the
+    /// text ends once `next` says false.
+    ///
+    /// # Errors
+    ///
+    /// As [`feed`](Self::feed), and before running anything if the caches
+    /// cannot hold it all.
+    pub fn stream(
+        &mut self,
+        prompt: &[u32],
+        most: usize,
+        sampler: &mut Sampler,
+        mut next: impl FnMut(u32) -> bool,
     ) -> Result<()> {
         let room = self.cache.as_ref().map_or(0, |c| c.capacity - c.len);
         if prompt.len().saturating_add(most.saturating_sub(1)) > room {
@@ -478,8 +498,7 @@ impl Pretrained {
             let last = last.ok_or(StatError::EmptyInput)?;
             let t = sampler.sample(self.g.read(last)?)?;
             let t = u32::try_from(t).map_err(|_| VOCAB)?;
-            out.push(t);
-            if Some(t) == stop {
+            if !next(t) {
                 break;
             }
             if i + 1 < most {

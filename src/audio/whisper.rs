@@ -105,6 +105,52 @@ impl WhisperConfig {
     }
 }
 
+/// Whisper's feature extractor for a model of shape `cfg`.
+#[allow(clippy::cast_possible_truncation)]
+pub(super) fn feature_mel(cfg: &WhisperConfig) -> Result<MelSpectrogram> {
+    let mel = Mel {
+        fft: cfg.fft,
+        hop: cfg.hop,
+        mels: cfg.mels,
+        ..Mel::new(cfg.rate as u32)
+    };
+    let log = |p: f64| p.max(1e-10).log10();
+    MelSpectrogram::with(mel, &filters(cfg), log)
+}
+
+/// Whisper's log-mel spectrogram of a window of samples into `out`,
+/// `[mels, frames]`, the samples padded with silence to a window in `x`.
+#[allow(clippy::cast_possible_truncation)]
+pub(super) fn log_mel(
+    c: &WhisperConfig,
+    mel: &mut MelSpectrogram,
+    x: &mut Vec<f32>,
+    samples: &[f32],
+    out: &mut Vec<f32>,
+) -> Result<()> {
+    if samples.len() > c.samples() {
+        return Err(StatError::InvalidParameter("more samples than a window's"));
+    }
+    if samples.iter().any(|s| !s.is_finite()) {
+        return Err(StatError::NaNInput);
+    }
+    x.clear();
+    x.extend_from_slice(samples);
+    x.resize(c.samples(), 0.0);
+    // The last frame, past the window's end, is left out.
+    let (m, n) = (c.mels, c.frames());
+    let rows = &mel.by_frame(x)?[..m * n];
+    let top = rows.iter().fold(f64::NEG_INFINITY, |t, &v| t.max(v));
+    out.clear();
+    out.resize(m * n, 0.0);
+    for (f, row) in rows.chunks_exact(m).enumerate() {
+        for (k, &v) in row.iter().enumerate() {
+            out[k * n + f] = ((v.max(top - 8.0) + 4.0) / 4.0) as f32;
+        }
+    }
+    Ok(())
+}
+
 /// The mel filters of Whisper's feature extractor, `[bins, mels]`: triangles
 /// on Slaney's scale from 0 to half the rate, each of an area of 1, as
 /// librosa has them.
@@ -499,14 +545,7 @@ impl Whisper {
             // As OpenAI's code tells.
             _ => cfg.vocab >= 51_865,
         };
-        let mel = Mel {
-            fft: cfg.fft,
-            hop: cfg.hop,
-            mels: cfg.mels,
-            ..Mel::new(cfg.rate as u32)
-        };
-        let log = |p: f64| p.max(1e-10).log10();
-        let mel = MelSpectrogram::with(mel, &filters(&cfg), log)?;
+        let mel = feature_mel(&cfg)?;
         let mut g = Engine::new();
         let net = Net::new(&w, &mut g, &cfg)?;
         Ok(Self {
@@ -575,28 +614,7 @@ impl Whisper {
     /// one is no number.
     #[allow(clippy::cast_possible_truncation)]
     pub fn spectrogram_into(&mut self, samples: &[f32], out: &mut Vec<f32>) -> Result<()> {
-        let (c, x) = (&self.cfg, &mut self.window);
-        if samples.len() > c.samples() {
-            return Err(StatError::InvalidParameter("more samples than a window's"));
-        }
-        if samples.iter().any(|s| !s.is_finite()) {
-            return Err(StatError::NaNInput);
-        }
-        x.clear();
-        x.extend_from_slice(samples);
-        x.resize(c.samples(), 0.0);
-        // The last frame, past the window's end, is left out.
-        let (m, n) = (c.mels, c.frames());
-        let rows = &self.mel.by_frame(x)?[..m * n];
-        let top = rows.iter().fold(f64::NEG_INFINITY, |t, &v| t.max(v));
-        out.clear();
-        out.resize(m * n, 0.0);
-        for (f, row) in rows.chunks_exact(m).enumerate() {
-            for (k, &v) in row.iter().enumerate() {
-                out[k * n + f] = ((v.max(top - 8.0) + 4.0) / 4.0) as f32;
-            }
-        }
-        Ok(())
+        log_mel(&self.cfg, &mut self.mel, &mut self.window, samples, out)
     }
 
     /// Listens to a window of samples, for the text that

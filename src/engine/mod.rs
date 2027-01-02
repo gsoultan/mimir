@@ -38,7 +38,7 @@ mod window;
 
 pub(crate) use eval::{simd, wide, EOp, Job};
 pub use extra::{Attention, Pattern};
-pub use gpu::{default_device, device_clock, set_default_device, Device};
+pub use gpu::{default_device, device_clock, devices, set_default_device, Device};
 #[cfg(test)]
 pub(crate) use gpu::{pupils, school, school_names, seers, tensor_cores, twins};
 pub(crate) use gpu::{

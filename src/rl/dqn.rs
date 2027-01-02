@@ -1,14 +1,17 @@
 //! Deep Q-learning (Mnih et al. 2015) with double-Q targets (van Hasselt
-//! et al. 2016).
+//! et al. 2016), returns over several steps (Hessel et al. 2018) and a
+//! target network that follows slowly (Lillicrap et al. 2016).
 
 use super::{argmax, check_env, Env, Mlp, Policy};
 use crate::error::{Result, StatError};
 use crate::nn::optim::Optimizer;
 use crate::nn::{loss, Activation};
 use crate::random::Rng;
-use crate::tensor::Tape;
+use crate::tensor::{Tape, Var};
 
-/// [`train_dqn`]'s settings (mimir's defaults).
+/// [`train_dqn`]'s settings. These defaults learn `CartPole` with 35 of 36
+/// seeds; copies to the target network every 500 steps and rewards of one
+/// step, as mimir has them, did with 6.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DqnConfig {
     /// Environment steps (50 000).
@@ -21,8 +24,17 @@ pub struct DqnConfig {
     pub start_after: usize,
     /// Environment steps between learning steps (1).
     pub train_every: usize,
-    /// Learning steps between copies to the target network (500).
+    /// Learning steps between updates of the target network (1).
     pub target_every: usize,
+    /// How far an update moves the target network towards the network that
+    /// learns (0.005); 1 copies it.
+    pub target_rate: f64,
+    /// Rewards that are added up before the target network values what
+    /// follows (5).
+    pub returns: usize,
+    /// The return of the last how many games decides which target network
+    /// played best and is the result (10); with 0 it is the last one.
+    pub best_of: usize,
     /// Adam's learning rate (1e-3).
     pub lr: f64,
     /// The discount (0.99).
@@ -50,7 +62,10 @@ impl Default for DqnConfig {
             batch: 64,
             start_after: 1000,
             train_every: 1,
-            target_every: 500,
+            target_every: 1,
+            target_rate: 0.005,
+            returns: 5,
+            best_of: 10,
             lr: 1e-3,
             gamma: 0.99,
             eps_start: 1.0,
@@ -71,6 +86,8 @@ impl DqnConfig {
             || self.batch == 0
             || self.train_every == 0
             || self.target_every == 0
+            || !(0.0..=1.0).contains(&self.target_rate)
+            || self.returns == 0
             || !pos(self.lr)
             || !(0.0..=1.0).contains(&self.gamma)
             || !(0.0..=1.0).contains(&self.eps_start)
@@ -139,6 +156,8 @@ struct Replay {
     act: Vec<usize>,
     rew: Vec<f32>,
     end: Vec<bool>,
+    /// Where an episode ended or was cut.
+    last: Vec<bool>,
     filled: usize,
     at: usize,
     // A batch.
@@ -146,9 +165,40 @@ struct Replay {
     b_next: Vec<f32>,
     b_mask: Vec<f32>,
     b_y: Vec<f32>,
-    b_end: Vec<bool>,
+    /// What a value counts that follows; 0 if the episode ended.
+    b_discount: Vec<f32>,
     pick: Vec<f32>,
     value: Vec<f32>,
+}
+
+/// The network that played best so far.
+struct Best {
+    games: Vec<f64>,
+    played: usize,
+    score: f64,
+    params: Vec<f32>,
+}
+
+impl Best {
+    /// Notes a game's reward, and keeps the parameters `of` if the last
+    /// games went at least as well as any before.
+    fn note(&mut self, tape: &Tape<f32>, of: &[Var], reward: f64) -> Result<()> {
+        let n = self.games.len();
+        if n == 0 {
+            return Ok(());
+        }
+        self.games[self.played % n] = reward;
+        self.played += 1;
+        let score = self.games.iter().sum::<f64>() / n as f64;
+        if self.played >= n && score >= self.score {
+            self.score = score;
+            self.params.clear();
+            for &p in of {
+                self.params.extend_from_slice(tape.value(p)?.data());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Trains a DQN agent on `env`; `progress` is told the steps so far and
@@ -171,15 +221,17 @@ pub fn train_dqn<E: Env + ?Sized>(
         tape.set_trainable(p, false)?;
     }
     let mut tmp = Vec::new();
-    let mut sync = |tape: &mut Tape<f32>| -> Result<()> {
+    let mut follow = |tape: &mut Tape<f32>, by: f32| -> Result<()> {
         for (&a, &b) in online_p.iter().zip(&target_p) {
             tmp.clear();
             tmp.extend_from_slice(tape.value(a)?.data());
-            tape.param_mut(b)?.0.copy_from_slice(&tmp);
+            for (t, &x) in tape.param_mut(b)?.0.iter_mut().zip(&tmp) {
+                *t = if by == 1.0 { x } else { *t + by * (x - *t) };
+            }
         }
         Ok(())
     };
-    sync(&mut tape)?;
+    follow(&mut tape, 1.0)?;
     let mut opt = Optimizer::adam(c.lr).clip_grad_norm(c.max_norm);
     let size = c.buffer.min(c.steps);
     let b = c.batch;
@@ -189,13 +241,14 @@ pub fn train_dqn<E: Env + ?Sized>(
         act: vec![0; size],
         rew: vec![0.0; size],
         end: vec![false; size],
+        last: vec![false; size],
         filled: 0,
         at: 0,
         b_obs: vec![0.0; b * f],
         b_next: vec![0.0; b * f],
         b_mask: vec![0.0; b * k],
         b_y: vec![0.0; b],
-        b_end: vec![false; b],
+        b_discount: vec![0.0; b],
         pick: vec![0.0; b * k],
         value: vec![0.0; b * k],
     };
@@ -205,6 +258,12 @@ pub fn train_dqn<E: Env + ?Sized>(
     env.reset(c.seed, &mut obs);
     let (mut episode, mut episodes, mut learned) = (0.0, 1u64, 0usize);
     let span = c.explore * c.steps as f64;
+    let mut best = Best {
+        games: vec![0.0; c.best_of],
+        played: 0,
+        score: f64::NEG_INFINITY,
+        params: Vec::new(),
+    };
     for step in 0..c.steps {
         let eps = if (step as f64) < span {
             c.eps_start + (c.eps_end - c.eps_start) * step as f64 / span
@@ -225,12 +284,16 @@ pub fn train_dqn<E: Env + ?Sized>(
         r.rew[at] = st.reward as f32;
         // A truncated episode had a future: its next value still counts.
         r.end[at] = st.done;
+        r.last[at] = st.done || st.truncated;
         r.at = (at + 1) % size;
         r.filled = (r.filled + 1).min(size);
         episode += st.reward;
         std::mem::swap(&mut obs, &mut next);
         if st.done || st.truncated {
             progress(step + 1, episode);
+            if step as f64 >= span {
+                best.note(&tape, &target_p, episode)?;
+            }
             episode = 0.0;
             env.reset(c.seed.wrapping_add(episodes), &mut obs);
             episodes += 1;
@@ -251,12 +314,20 @@ pub fn train_dqn<E: Env + ?Sized>(
         )?;
         learned += 1;
         if learned.is_multiple_of(c.target_every) {
-            sync(&mut tape)?;
+            follow(&mut tape, c.target_rate as f32)?;
+        }
+    }
+    let mut kept = best.params.as_slice();
+    for &p in &target_p {
+        let to = tape.param_mut(p)?.0;
+        if let Some((v, rest)) = kept.split_at_checked(to.len()) {
+            to.copy_from_slice(v);
+            kept = rest;
         }
     }
     Ok(Dqn {
         tape,
-        net,
+        net: target,
         obs: f,
         actions: k,
         out: vec![0.0; k],
@@ -277,25 +348,37 @@ fn learn(
     k: usize,
 ) -> Result<()> {
     let b = c.batch;
+    let gamma = c.gamma as f32;
     r.b_mask.fill(0.0);
     for j in 0..b {
         let i = (rng.next_u64() % r.filled as u64) as usize;
         r.b_obs[j * f..(j + 1) * f].copy_from_slice(&r.obs[i * f..(i + 1) * f]);
-        r.b_next[j * f..(j + 1) * f].copy_from_slice(&r.next[i * f..(i + 1) * f]);
         r.b_mask[j * k + r.act[i]] = 1.0;
+        // The rewards of some steps, as far as they are known, and where
+        // these lead.
+        let (mut to, mut discount) = (i, gamma);
         r.b_y[j] = r.rew[i];
-        r.b_end[j] = r.end[i];
+        for _ in 1..c.returns {
+            let after = if to + 1 == r.end.len() { 0 } else { to + 1 };
+            if r.last[to] || after == r.at {
+                break;
+            }
+            to = after;
+            r.b_y[j] += discount * r.rew[to];
+            discount *= gamma;
+        }
+        r.b_next[j * f..(j + 1) * f].copy_from_slice(&r.next[to * f..(to + 1) * f]);
+        r.b_discount[j] = if r.end[to] { 0.0 } else { discount };
     }
     // Double Q: the online network picks the next action, the target
     // network values it.
     net.rows(tape, &r.b_next, b, &mut r.pick)?;
     target.rows(tape, &r.b_next, b, &mut r.value)?;
-    let gamma = c.gamma as f32;
     for j in 0..b {
-        if !r.b_end[j] {
+        if r.b_discount[j] > 0.0 {
             let row = j * k;
             let best = argmax(&r.pick[row..row + k]);
-            r.b_y[j] += gamma * r.value[row + best];
+            r.b_y[j] += r.b_discount[j] * r.value[row + best];
         }
     }
     tape.reset();

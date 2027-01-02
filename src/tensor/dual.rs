@@ -4,11 +4,9 @@
 //!
 //! `Dual<F>` is a [`Float`], so a `Tape<Dual<F>>` runs every operation
 //! with tangents carried along: forward mode on its values, and forward
-//! over reverse mode on its gradients (Hessian-vector products). The
-//! operations that compute through `f64` internally (linear algebra,
-//! Fourier transforms, `cumsum`, `logcumsumexp`, `var`, `fmod`,
-//! `digamma`, batch norm and the samplers) return an error on duals
-//! instead of dropping the tangent.
+//! over reverse mode on its gradients (Hessian-vector products). A dual of
+//! duals gives third derivatives. The gradient of a Gamma sample is the
+//! one operation that has no tangent, and returns an error.
 
 use super::Float;
 use std::iter::Sum;
@@ -147,7 +145,45 @@ impl<F: Float> Float for Dual<F> {
         du: F::ZERO,
     };
     const DUAL: bool = true;
+    const PARTS: usize = 2 * F::PARTS;
+    type Wide = Dual<F::Wide>;
 
+    fn wide(self) -> Self::Wide {
+        Dual {
+            re: self.re.wide(),
+            du: self.du.wide(),
+        }
+    }
+    fn narrow(v: Self::Wide) -> Self {
+        Dual {
+            re: F::narrow(v.re),
+            du: F::narrow(v.du),
+        }
+    }
+    fn part(self, i: usize) -> f64 {
+        if i < F::PARTS {
+            self.re.part(i)
+        } else {
+            self.du.part(i - F::PARTS)
+        }
+    }
+    fn set_part(&mut self, i: usize, v: f64) {
+        if i < F::PARTS {
+            self.re.set_part(i, v);
+        } else {
+            self.du.set_part(i - F::PARTS, v);
+        }
+    }
+    /// `a − trunc(a / b)·b`, whose quotient does not move. From the exact
+    /// remainder, for `a / b` itself can round up to the next whole number.
+    fn remainder(self, by: Self) -> Self {
+        let (a, b) = (self.to_f64(), by.to_f64());
+        let whole = F::from_f64(((a - a % b) / b).round());
+        Dual {
+            re: self.re.remainder(by.re),
+            du: self.du - whole * by.du,
+        }
+    }
     fn from_f64(v: f64) -> Self {
         Self::constant(F::from_f64(v))
     }
@@ -155,9 +191,12 @@ impl<F: Float> Float for Dual<F> {
     fn to_f64(self) -> f64 {
         self.re.to_f64()
     }
-    fn lift(self, f: fn(f64) -> f64, df: fn(f64) -> f64) -> Self {
-        let x = self.re.to_f64();
-        self.chain(F::from_f64(f(x)), F::from_f64(df(x)))
+    fn lift(self, f: &[fn(f64) -> f64]) -> Self {
+        let re = self.re.lift(f);
+        if self.du == F::ZERO {
+            return Self::constant(re);
+        }
+        self.chain(re, self.re.lift(f.get(1..).unwrap_or(&[])))
     }
     fn exp(self) -> Self {
         let e = self.re.exp();

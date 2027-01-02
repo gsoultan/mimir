@@ -5,6 +5,10 @@
 //! the gradients [`Tape::backward`] left. Its state is allocated on the
 //! first step; later steps allocate nothing.
 
+mod graph;
+
+pub(crate) use graph::{Kept, RATES};
+
 use looma::prelude::*;
 
 use crate::engine::{simd, Job};
@@ -41,12 +45,38 @@ pub struct Optimizer<T: Float = f32> {
     dampening: f64,
     nesterov: bool,
     lr_decay: f64,
+    initial: f64,
     momentum_decay: f64,
     clip: Option<f64>,
     grad_scale: f64,
     t: u64,
     mu_product: f64,
     state: Vec<(Vec<T>, Vec<T>)>,
+}
+
+/// What an [`Optimizer`] has learned of its parameters: the steps taken and
+/// each parameter's buffers, from [`Optimizer::snapshot`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct OptimizerState<T> {
+    kind: u8,
+    steps: u64,
+    mu_product: f64,
+    slots: Vec<(Vec<T>, Vec<T>)>,
+}
+
+impl<T> OptimizerState<T> {
+    /// The steps taken.
+    #[must_use]
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    /// Each parameter's buffers by its place on the tape: for Adam its
+    /// first and second moments, empty where a method keeps fewer.
+    #[must_use]
+    pub fn buffers(&self) -> &[(Vec<T>, Vec<T>)] {
+        &self.slots
+    }
 }
 
 impl<T: Float> Optimizer<T> {
@@ -62,6 +92,7 @@ impl<T: Float> Optimizer<T> {
             dampening: 0.0,
             nesterov: false,
             lr_decay: 0.0,
+            initial: 0.0,
             momentum_decay: 4e-3,
             clip: None,
             grad_scale: 1.0,
@@ -188,6 +219,13 @@ impl<T: Float> Optimizer<T> {
         self
     }
 
+    /// Sets what the sums of squared gradients start from (Adagrad's
+    /// `initial_accumulator_value`, 0 if not set).
+    pub fn initial_accumulator(mut self, v: f64) -> Self {
+        self.initial = v;
+        self
+    }
+
     /// Sets momentum decay (NAdam).
     pub fn momentum_decay(mut self, d: f64) -> Self {
         self.momentum_decay = d;
@@ -244,6 +282,73 @@ impl<T: Float> Optimizer<T> {
         self.t
     }
 
+    /// A copy of the state, for a checkpoint or another optimizer (mimir's
+    /// `Snapshot`): the steps taken and each parameter's buffers.
+    #[must_use]
+    pub fn snapshot(&self) -> OptimizerState<T> {
+        OptimizerState {
+            kind: self.kind as u8,
+            steps: self.t,
+            mu_product: self.mu_product,
+            slots: self.state.clone(),
+        }
+    }
+
+    /// Takes a state from [`snapshot`](Self::snapshot) of an optimizer of
+    /// the same method (mimir's `Restore`).
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::InvalidParameter`] for the state of another method.
+    pub fn restore(&mut self, s: &OptimizerState<T>) -> Result<()> {
+        if s.kind != self.kind as u8 {
+            return Err(StatError::InvalidParameter(
+                "the state of another method of optimization",
+            ));
+        }
+        self.t = s.steps;
+        self.mu_product = s.mu_product;
+        self.state.clone_from(&s.slots);
+        Ok(())
+    }
+
+    /// An optimizer with the same method, settings, learning rate and
+    /// gradient scale but no state, for a replica of the parameters on
+    /// another tape (mimir's `Over`); [`restore`](Self::restore) gives it
+    /// this one's state.
+    #[must_use]
+    pub fn fresh(&self) -> Self {
+        Self {
+            kind: self.kind,
+            lr: self.lr,
+            beta1: self.beta1,
+            beta2: self.beta2,
+            eps: self.eps,
+            weight_decay: self.weight_decay,
+            momentum: self.momentum,
+            dampening: self.dampening,
+            nesterov: self.nesterov,
+            lr_decay: self.lr_decay,
+            initial: self.initial,
+            momentum_decay: self.momentum_decay,
+            clip: self.clip,
+            grad_scale: self.grad_scale,
+            t: 0,
+            mu_product: 1.0,
+            state: Vec::new(),
+        }
+    }
+
+    /// Whether every gradient that [`step`](Self::step) would use is a
+    /// finite number (mimir's `GradsFinite`), so that a step after a
+    /// gradient scale too large can be skipped.
+    pub fn grads_finite(&self, tape: &Tape<T>) -> bool {
+        (0..tape.n_params()).all(|i| {
+            let p = Var::from_index(i);
+            !tape.is_trainable(p) || tape.grad(p).is_none_or(|g| g.iter().all(|v| v.is_finite()))
+        })
+    }
+
     fn validate(&self) -> Result<()> {
         let ok = |v: f64| v.is_finite();
         if !(ok(self.lr) && self.lr >= 0.0) {
@@ -261,7 +366,10 @@ impl<T: Float> Optimizer<T> {
                 "eps and weight decay must be finite and >= 0",
             ));
         }
-        if !(ok(self.momentum) && self.momentum >= 0.0) || !ok(self.dampening) || !ok(self.lr_decay)
+        if !(ok(self.momentum) && self.momentum >= 0.0)
+            || !ok(self.dampening)
+            || !ok(self.lr_decay)
+            || !(ok(self.initial) && self.initial >= 0.0)
         {
             return Err(StatError::InvalidParameter(
                 "momentum must be finite and >= 0",
@@ -327,11 +435,10 @@ impl<T: Float> Optimizer<T> {
         }
         self.t += 1;
         let k = self.constants(coef);
-        let need = match self.kind {
-            Kind::Sgd if self.momentum == 0.0 => 0,
-            Kind::Sgd | Kind::Adagrad | Kind::Lion => 1,
-            Kind::RmsProp if self.momentum == 0.0 => 1,
-            _ => 2,
+        let need = self.needs();
+        let initial = match self.kind {
+            Kind::Adagrad => T::from_f64(self.initial),
+            _ => T::ZERO,
         };
         for (i, slot) in self.state.iter_mut().enumerate().take(n) {
             let p = Var::from_index(i);
@@ -343,7 +450,7 @@ impl<T: Float> Optimizer<T> {
             let first = slot.0.len() != w.len();
             if need >= 1 && first {
                 slot.0.clear();
-                slot.0.resize(w.len(), T::ZERO);
+                slot.0.resize(w.len(), initial);
             }
             if need >= 2 && slot.1.len() != w.len() {
                 slot.1.clear();
@@ -834,5 +941,45 @@ mod tests {
                 assert!(!x.is_subnormal(), "{:?} keeps {x:e}", opt.kind);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use crate::tensor::Tensor;
+
+    fn ok<V>(r: Result<V>) -> V {
+        r.unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Two steps after a restore are those the first optimizer takes.
+    #[test]
+    fn a_restored_state_steps_as_the_original() {
+        let run = |opt: &mut Optimizer<f64>, tape: &mut Tape<f64>, w: Var| {
+            let y = ok(tape.square(w));
+            let l = ok(tape.sum_all(y));
+            ok(tape.backward(l));
+            ok(opt.step(tape));
+            tape.clear_grads();
+            tape.reset();
+        };
+        let mut tape = Tape::<f64>::new();
+        let w = ok(tape.param(ok(Tensor::from_vec(&[3], vec![1.0, -2.0, 0.5]))));
+        let mut a = Optimizer::adam(0.1);
+        run(&mut a, &mut tape, w);
+        let kept = a.snapshot();
+        let at = ok(tape.value(w)).data().to_vec();
+        assert_eq!(kept.steps(), 1);
+        run(&mut a, &mut tape, w);
+        let want = ok(tape.value(w)).data().to_vec();
+        let mut b = a.fresh();
+        assert_eq!(b.steps(), 0);
+        ok(b.restore(&kept));
+        ok(tape.param_mut(w)).0.copy_from_slice(&at);
+        run(&mut b, &mut tape, w);
+        assert_eq!(ok(tape.value(w)).data(), &want[..]);
+        assert!(Optimizer::<f64>::sgd(0.1).restore(&kept).is_err());
+        assert!(b.grads_finite(&tape));
     }
 }

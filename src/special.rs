@@ -348,6 +348,30 @@ pub fn trigamma(x: f64) -> f64 {
     result + inv + 0.5 * inv2 + series
 }
 
+/// ψ″(x), the derivative of [`trigamma`]: NaN at the poles, where it is
+/// −∞ from the right and +∞ from the left.
+pub(crate) fn tetragamma(x: f64) -> f64 {
+    if x.is_nan() || (x <= 0.0 && x == x.floor()) {
+        return f64::NAN;
+    }
+    if x < 0.0 {
+        // Reflection: ψ″(x) = ψ″(1 − x) − 2π³ cot(πx) / sin²(πx).
+        let s = sin_pi(x);
+        return tetragamma(1.0 - x) - 2.0 * PI * PI * pi_cot_pi(x) / (s * s);
+    }
+    // ψ″(x) = ψ″(x + 1) − 2/x³ moves x into the asymptotic range.
+    let (mut x, mut less) = (x, 0.0);
+    while x < 12.0 {
+        less += 2.0 / (x * x * x);
+        x += 1.0;
+    }
+    let v = 1.0 / (x * x);
+    // −1/x² − 1/x³ − Σ B₂ₖ·(2k + 1) / x^(2k+2).
+    let end = 5.0 / 6.0 - v * (691.0 / 210.0 - v * 17.5);
+    let sum = v * (0.5 - v * (1.0 / 6.0 - v * (1.0 / 6.0 - v * (0.3 - v * end))));
+    -(v + v / x + v * sum) - less
+}
+
 /// `n!` as `f64`. Exact (correctly rounded) up to `170!`, `+inf` beyond.
 pub fn factorial(n: u64) -> f64 {
     if n > 170 {
@@ -438,6 +462,23 @@ mod tests {
 
     fn close(a: f64, b: f64, rel: f64) -> bool {
         (a - b).abs() <= rel * b.abs().max(1e-300) || (a - b).abs() < 1e-300
+    }
+
+    #[test]
+    fn tetragamma_is_the_slope_of_trigamma() {
+        // −2ζ(3) and −14ζ(3), exact.
+        assert!(close(tetragamma(1.0), -2.404_113_806_319_188_5, 1e-14));
+        assert!(close(tetragamma(0.5), -16.828_796_644_234_32, 1e-14));
+        for x in [
+            0.03, 0.9, 2.5, 7.9, 11.99, 12.0, 40.0, 1e3, -0.4, -2.7, -9.1,
+        ] {
+            let h = 1e-4 * f64::abs(x).min(1.0);
+            let [a, b, c, d] = [-2.0, -1.0, 1.0, 2.0].map(|k| trigamma(x + k * h));
+            let want = (a - 8.0 * b + 8.0 * c - d) / (12.0 * h);
+            assert!(close(tetragamma(x), want, 1e-7), "{x}: {want}");
+        }
+        assert!(tetragamma(0.0).is_nan() && tetragamma(-3.0).is_nan());
+        assert!(tetragamma(f64::NAN).is_nan());
     }
 
     #[test]

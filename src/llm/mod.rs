@@ -19,9 +19,14 @@
 //! [`Llm::save_adapters`] writes the pairs alone, and [`Llm::merge_lora`]
 //! folds them into the weights.
 //!
+//! [`teach`] builds one from scratch: it learns a vocabulary from texts,
+//! trains a small Llama on them and writes a file that [`Pretrained`]
+//! opens.
+//!
 //! [`Pretrained`] is a language model of a `.mim` file, such as one
 //! converted from GGUF, whose weights stay in the file and in its types,
 //! quantized or not: it generates, scores, and fine-tunes with LoRA.
+//! [`Tokenizer`] turns text into its tokens and back.
 //!
 //! ```
 //! use ferrostat::llm::{Decoder, Llm, LlmConfig, Sampler};
@@ -46,10 +51,13 @@ mod adapt;
 mod decode;
 mod net;
 mod pretrained;
+mod teach;
 
+pub use crate::text::subword::Tokenizer;
 pub use decode::{Decoder, Sampler};
 pub use net::Arch;
 pub use pretrained::{Pretrained, Score};
+pub use teach::{teach, Taught, Teaching};
 
 use crate::error::{Result, StatError};
 use crate::nn::checkpoint::{load_params, save_params};

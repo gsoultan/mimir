@@ -14,12 +14,14 @@ pub mod boxes;
 mod clip;
 pub mod detect;
 mod image;
+mod teach;
 mod vlm;
 
 pub use boxes::{average_precision, giou_loss, iou, mean_iou, nms, BBox, Detection};
 pub use clip::{Clip, ClipConfig, Tower};
 pub use detect::{Backbone, DetectionTargets, Detector, ResNetMaps, TinyBackbone, DETECTOR_STRIDE};
 pub use image::{Image, Resizer};
+pub use teach::{similarity, teach_clip, Captioned, ClipTeaching, MIN_PAIRS};
 pub use vlm::{
     field_examples, field_question, Example, Lesson, TextCodec, Vlm, VlmConfig, VlmTraining,
 };

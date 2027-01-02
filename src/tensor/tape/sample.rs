@@ -2,21 +2,11 @@
 //! reparameterization gradient and Poisson counts (mimir's `RandGamma` and
 //! `RandPoisson`; PyTorch's `_standard_gamma` and `poisson`).
 
-use super::{no_dual, Op, Tape, Var};
-use crate::error::Result;
+use super::{bad, Op, Tape, Var};
+use crate::error::{Result, StatError};
 use crate::random::Rng;
 use crate::special::stirling_mu;
 use crate::tensor::Float;
-
-/// The smallest normal value of `T`, the floor of every Gamma sample (as
-/// PyTorch keeps them).
-fn tiny<T: Float>() -> f64 {
-    if std::mem::size_of::<T>() == 4 {
-        f64::from(f32::MIN_POSITIVE)
-    } else {
-        f64::MIN_POSITIVE
-    }
-}
 
 /// `dz/da` for a Gamma(a, 1) sample `z` with its quantile held fixed:
 /// `−(∂P(a, z)/∂a) / p(z; a)`, `P` the regularized lower incomplete gamma
@@ -113,6 +103,11 @@ fn log_ratio(x: f64, m: f64, z: f64) -> f64 {
         - (stirling_mu(x + m) - stirling_mu(x))
 }
 
+/// The error of a second derivative of a sample.
+fn once() -> StatError {
+    bad("the derivative of a Gamma sample has no derivative in turn")
+}
+
 impl<T: Float> Tape<T> {
     /// A Gamma(α, 1) sample for each element α of `alpha`, determined by
     /// `seed` (PyTorch's `_standard_gamma`; divide by β for Gamma(α, β)).
@@ -121,17 +116,20 @@ impl<T: Float> Tape<T> {
     /// implicit reparameterization gradient: the derivative of the sample
     /// with its quantile held fixed.
     pub fn rand_gamma(&mut self, alpha: Var, seed: u64) -> Result<Var> {
-        no_dual::<T>()?;
+        if T::PARTS > 2 {
+            return Err(once());
+        }
         let s = self.shape_of(alpha)?;
         let mut out = self.take_dirty(s.numel())?;
         let mut rng = Rng::seed_from_u64(seed);
-        let floor = tiny::<T>();
+        let floor = T::MIN_POSITIVE.to_f64();
         for (o, &a) in out.iter_mut().zip(self.data(alpha.0)) {
-            let a = a.to_f64();
-            *o = match rng.standard_gamma(a) {
-                Ok(z) => T::from_f64(z.max(floor)),
-                Err(_) => T::from_f64(f64::NAN),
-            };
+            let at = a.to_f64();
+            *o = T::from_f64(rng.standard_gamma(at).map_or(f64::NAN, |z| z.max(floor)));
+            if T::DUAL {
+                let slope = gamma_sample_grad(at, o.to_f64());
+                *o += (a - T::from_f64(at)) * T::from_f64(slope);
+            }
         }
         let ng = self.nodes[alpha.0].needs_grad;
         Ok(self.push(s, out, Op::Gamma(alpha.0), ng))
@@ -141,7 +139,6 @@ impl<T: Float> Tape<T> {
     /// `seed` (PyTorch's `poisson`), held as a value. A negative or NaN
     /// rate gives NaN. No gradient.
     pub fn rand_poisson(&mut self, rate: Var, seed: u64) -> Result<Var> {
-        no_dual::<T>()?;
         let s = self.shape_of(rate)?;
         let mut out = self.take_dirty(s.numel())?;
         let mut rng = Rng::seed_from_u64(seed);
@@ -157,6 +154,9 @@ impl<T: Float> Tape<T> {
     }
 
     pub(super) fn back_gamma(&mut self, alpha: usize, i: usize, dy: &[T]) -> Result<()> {
+        if T::DUAL {
+            return Err(once());
+        }
         let mut g = self.take_dirty(dy.len())?;
         let (a, z) = (self.data(alpha), self.data(i));
         for (((o, &d), &a), &z) in g.iter_mut().zip(dy).zip(a).zip(z) {

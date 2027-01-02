@@ -8,9 +8,10 @@
 //! into one packed value, of which each result is a part, so the backward
 //! pass sees every result's gradient at once.
 
-use super::{bad, no_dual, MatMulDims, Op, Tape, Var};
+use super::{bad, MatMulDims, Op, Tape, Var};
 use crate::error::Result;
 use crate::tensor::dense;
+use crate::tensor::wide::{over_gap, Solve};
 use crate::tensor::{Float, Shape, MAX_DIMS};
 
 /// A factorization with several results.
@@ -57,14 +58,14 @@ fn with_tail(s: &Shape, tail: &[usize]) -> Result<Shape> {
     Shape::new(&dims[..nb + tail.len()])
 }
 
-/// `c = a · b` (`m × k` by `k × n`), `f64`, overwriting `c`.
-fn mm(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
+/// `c = a · b` (`m × k` by `k × n`), overwriting `c`.
+fn mm<W: Float>(a: &[W], b: &[W], c: &mut [W], m: usize, k: usize, n: usize) {
     for i in 0..m {
         let row = &mut c[i * n..(i + 1) * n];
-        row.iter_mut().for_each(|v| *v = 0.0);
+        row.iter_mut().for_each(|v| *v = W::ZERO);
         for p in 0..k {
             let f = a[i * k + p];
-            if f != 0.0 {
+            if f != W::ZERO {
                 for (o, &v) in row.iter_mut().zip(&b[p * n..(p + 1) * n]) {
                     *o += f * v;
                 }
@@ -74,7 +75,7 @@ fn mm(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize, n: usize) {
 }
 
 /// `out = aᵀ` (`a`: `m × n`).
-fn tr(a: &[f64], m: usize, n: usize, out: &mut [f64]) {
+fn tr<W: Float>(a: &[W], m: usize, n: usize, out: &mut [W]) {
     for i in 0..m {
         for j in 0..n {
             out[j * m + i] = a[i * n + j];
@@ -82,19 +83,19 @@ fn tr(a: &[f64], m: usize, n: usize, out: &mut [f64]) {
     }
 }
 
-/// `d = s` converted to `f64`.
-fn widen<T: Float>(d: &mut [f64], s: &[T]) {
-    d.iter_mut().zip(s).for_each(|(d, &s)| *d = s.to_f64());
+/// `d = s` in the wide type.
+fn widen<T: Float>(d: &mut [T::Wide], s: &[T]) {
+    d.iter_mut().zip(s).for_each(|(d, &s)| *d = s.wide());
 }
 
 /// `c += a ⊗ b`-style `aᵀ·b` for row-major `a` (`r × p`) and `b`
 /// (`r × q`): `c` (`p × q`) is overwritten.
-fn mm_tn(a: &[f64], b: &[f64], c: &mut [f64], r: usize, p: usize, q: usize) {
-    c[..p * q].iter_mut().for_each(|x| *x = 0.0);
+fn mm_tn<W: Float>(a: &[W], b: &[W], c: &mut [W], r: usize, p: usize, q: usize) {
+    c[..p * q].iter_mut().for_each(|x| *x = W::ZERO);
     for t in 0..r {
         let (ar, br) = (&a[t * p..(t + 1) * p], &b[t * q..(t + 1) * q]);
         for (i, &x) in ar.iter().enumerate() {
-            if x != 0.0 {
+            if x != W::ZERO {
                 for (o, &y) in c[i * q..(i + 1) * q].iter_mut().zip(br) {
                     *o += x * y;
                 }
@@ -104,16 +105,25 @@ fn mm_tn(a: &[f64], b: &[f64], c: &mut [f64], r: usize, p: usize, q: usize) {
 }
 
 /// `c = a·bᵀ` for row-major `a` (`p × r`) and `b` (`q × r`).
-fn mm_nt(a: &[f64], b: &[f64], c: &mut [f64], p: usize, q: usize, r: usize) {
+fn mm_nt<W: Float>(a: &[W], b: &[W], c: &mut [W], p: usize, q: usize, r: usize) {
     for i in 0..p {
         let ar = &a[i * r..(i + 1) * r];
         for j in 0..q {
             c[i * q + j] = ar
                 .iter()
                 .zip(&b[j * r..(j + 1) * r])
-                .map(|(x, y)| x * y)
+                .map(|(&x, &y)| x * y)
                 .sum();
         }
+    }
+}
+
+/// 1 if so, else 0.
+fn flag<W: Float>(v: bool) -> W {
+    if v {
+        W::ONE
+    } else {
+        W::ZERO
     }
 }
 
@@ -123,10 +133,10 @@ fn lu_per(n: usize) -> usize {
 }
 
 /// `n × n` identity into `y`.
-fn identity(y: &mut [f64], n: usize) {
+fn identity<W: Float>(y: &mut [W], n: usize) {
     for i in 0..n {
         for j in 0..n {
-            y[i * n + j] = f64::from(u8::from(i == j));
+            y[i * n + j] = flag(i == j);
         }
     }
 }
@@ -134,8 +144,8 @@ fn identity(y: &mut [f64], n: usize) {
 /// Copies the first `len` values of each of the `nb` `per`-long blocks of
 /// `w` into `out`, unless a block's last value (its status) is non-zero:
 /// returns whether all succeeded.
-fn narrow<T: Float>(w: &[f64], nb: usize, per: usize, len: usize, out: &mut [T]) -> bool {
-    if (0..nb).any(|bi| w[(bi + 1) * per - 1] != 0.0) {
+fn narrow<T: Float>(w: &[T::Wide], nb: usize, per: usize, len: usize, out: &mut [T]) -> bool {
+    if (0..nb).any(|bi| w[(bi + 1) * per - 1] != T::Wide::ZERO) {
         return false;
     }
     for bi in 0..nb {
@@ -143,26 +153,26 @@ fn narrow<T: Float>(w: &[f64], nb: usize, per: usize, len: usize, out: &mut [T])
             .iter_mut()
             .zip(&w[bi * per..bi * per + len])
         {
-            *o = T::from_f64(v);
+            *o = T::narrow(v);
         }
     }
     true
 }
 
 impl<T: Float> Tape<T> {
-    /// The `f64` scratch, at least `n` long.
-    fn wide_buf(&mut self, n: usize) -> Result<Vec<f64>> {
+    /// The scratch of the wide type, at least `n` long.
+    fn wide_buf(&mut self, n: usize) -> Result<Vec<T::Wide>> {
         let mut w = std::mem::take(&mut self.wide);
         if w.len() < n {
             w.try_reserve(n - w.len())
                 .map_err(|_| bad("allocation too large"))?;
-            w.resize(n, 0.0);
+            w.resize(n, T::Wide::ZERO);
         }
         Ok(w)
     }
 
-    /// `nb · per` values of `f64` scratch.
-    fn blocks_buf(&mut self, nb: usize, per: usize) -> Result<Vec<f64>> {
+    /// `nb · per` values of scratch.
+    fn blocks_buf(&mut self, nb: usize, per: usize) -> Result<Vec<T::Wide>> {
         self.wide_buf(nb.checked_mul(per).ok_or_else(|| bad("matrix too large"))?)
     }
 
@@ -182,14 +192,14 @@ impl<T: Float> Tape<T> {
         self.store
             .try_reserve(total)
             .map_err(|_| bad("allocation too large"))?;
-        self.store.resize(at + total, 0.0);
+        self.store.resize(at + total, T::Wide::ZERO);
         let x = self.nodes[a].value.data();
         dense::matrices(&mut self.store[at..], per, n * n * n, |bi, blk, par| {
             let o = off(bi);
             let (lu, rest) = blk.split_at_mut(n * n);
             let (perm, sign) = rest.split_at_mut(n);
             widen(lu, &x[o..o + n * n]);
-            sign[0] = dense::lu(lu, n, perm, par);
+            sign[0] = T::Wide::lu(lu, n, perm, par);
         });
         Ok(at)
     }
@@ -199,7 +209,6 @@ impl<T: Float> Tape<T> {
     /// dimensions broadcasting (PyTorch's `linalg.solve`), by LU with
     /// partial pivoting. A singular `a` is an error.
     pub fn solve(&mut self, a: Var, b: Var) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let sb = self.shape_of(b)?;
         let (_, n) = square(&sa)?;
@@ -223,9 +232,7 @@ impl<T: Float> Tape<T> {
                 widen(x, &xb[ob..ob + n * k]);
                 let (lu, rest) = store[bi * lper..(bi + 1) * lper].split_at(n * n);
                 let perm = &rest[..n];
-                st[0] = f64::from(u8::from(
-                    dense::lu_solve(lu, perm, n, x, k, tmp, par).is_err(),
-                ));
+                st[0] = flag(T::Wide::lu_solve(lu, perm, n, x, k, tmp, par).is_err());
             });
         }
         let ok = narrow(&w, nb, per, n * k, &mut out);
@@ -244,7 +251,6 @@ impl<T: Float> Tape<T> {
     /// broadcasting (PyTorch's `linalg.solve_triangular`). A zero on the
     /// diagonal is an error; `a`'s gradient is triangular too.
     pub fn triangular_solve(&mut self, a: Var, b: Var, upper: bool) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let sb = self.shape_of(b)?;
         let (_, n) = square(&sa)?;
@@ -263,9 +269,7 @@ impl<T: Float> Tape<T> {
                 let (oa, ob) = md.offsets(bi);
                 widen(am, &xa[oa..oa + n * n]);
                 widen(x, &xb[ob..ob + n * k]);
-                st[0] = f64::from(u8::from(
-                    dense::tri_solve(am, n, x, k, upper, false, par).is_err(),
-                ));
+                st[0] = flag(T::Wide::tri_solve(am, n, x, k, upper, false, par).is_err());
             });
         }
         let ok = narrow(&w, nb, per, n * k, &mut out);
@@ -292,7 +296,6 @@ impl<T: Float> Tape<T> {
     /// (PyTorch's `linalg.cholesky`); not positive definite is an error.
     /// The gradient is symmetric.
     pub fn cholesky(&mut self, a: Var) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let (nb, n) = square(&sa)?;
         let mut out = self.take_dirty(sa.numel())?;
@@ -307,7 +310,7 @@ impl<T: Float> Tape<T> {
                 |bi, blk, par| {
                     let (l, st) = blk.split_at_mut(n * n);
                     widen(l, &x[bi * n * n..(bi + 1) * n * n]);
-                    st[0] = f64::from(u8::from(dense::cholesky(l, n, par).is_err()));
+                    st[0] = flag(T::Wide::cholesky(l, n, par).is_err());
                 },
             );
         }
@@ -324,7 +327,6 @@ impl<T: Float> Tape<T> {
     /// The inverse of each square matrix of `a` (PyTorch's `linalg.inv`);
     /// a singular matrix is an error.
     pub fn inv(&mut self, a: Var) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let (nb, n) = square(&sa)?;
         let mut out = self.take_dirty(sa.numel())?;
@@ -338,11 +340,9 @@ impl<T: Float> Tape<T> {
                 let (tmp, rest) = rest.split_at_mut(n * n);
                 let (perm, st) = rest.split_at_mut(n);
                 widen(lu, &x[bi * n * n..(bi + 1) * n * n]);
-                dense::lu(lu, n, perm, par);
+                T::Wide::lu(lu, n, perm, par);
                 identity(y, n);
-                st[0] = f64::from(u8::from(
-                    dense::lu_solve(lu, perm, n, y, n, tmp, par).is_err(),
-                ));
+                st[0] = flag(T::Wide::lu_solve(lu, perm, n, y, n, tmp, par).is_err());
             });
         }
         let ok = narrow(&w, nb, per, n * n, &mut out);
@@ -355,11 +355,21 @@ impl<T: Float> Tape<T> {
         Ok(self.push(sa, out, Op::Inv(a.0), ng))
     }
 
+    /// That the determinants of the `nb` factored matrices at `at` have
+    /// tangents, if the tape carries any: those of a singular matrix are
+    /// not in its factors.
+    fn turns(&self, at: usize, nb: usize, n: usize) -> Result<()> {
+        let of = |bi: usize| dense::lu_diag_product(&self.store[at + bi * lu_per(n)..], n);
+        if T::DUAL && (0..nb).any(|bi| of(bi).to_f64() == 0.0) {
+            return Err(bad("matrix is singular"));
+        }
+        Ok(())
+    }
+
     /// The determinant of each square matrix of `a` (PyTorch's
     /// `linalg.det`), from an LU factorization. The gradient of a singular
     /// matrix's determinant is an error.
     pub fn det(&mut self, a: Var) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let (nb, n) = square(&sa)?;
         let so = with_tail(&sa, &[])?;
@@ -371,10 +381,11 @@ impl<T: Float> Tape<T> {
                 return Err(e);
             }
         };
+        self.turns(at, nb, n)?;
         let per = lu_per(n);
         for (bi, o) in out.iter_mut().enumerate() {
             let blk = &self.store[at + bi * per..at + (bi + 1) * per];
-            *o = T::from_f64(blk[per - 1] * dense::lu_diag_product(blk, n));
+            *o = T::narrow(blk[per - 1] * dense::lu_diag_product(blk, n));
         }
         let ng = self.ng(a.0);
         Ok(self.push(so, out, Op::Det { a: a.0, at }, ng))
@@ -385,7 +396,6 @@ impl<T: Float> Tape<T> {
     /// singular matrix has sign 0 and `−∞`. The gradient flows through
     /// the logs; that of a singular matrix is an error.
     pub fn slogdet(&mut self, a: Var) -> Result<(Var, Var)> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let (nb, n) = square(&sa)?;
         let so = with_tail(&sa, &[])?;
@@ -397,20 +407,22 @@ impl<T: Float> Tape<T> {
                 return Err(e);
             }
         };
+        self.turns(at, nb, n)?;
         let per = lu_per(n);
         for bi in 0..nb {
             let lu = &self.store[at + bi * per..at + (bi + 1) * per];
-            let (mut s, mut l) = (lu[per - 1], 0.0);
+            let (mut s, mut l) = (lu[per - 1].to_f64(), T::Wide::ZERO);
             for i in 0..n {
                 let d = lu[i * n + i];
-                s *= d.signum() * f64::from(u8::from(d != 0.0));
+                let at = d.to_f64();
+                s *= at.signum() * f64::from(u8::from(at != 0.0));
                 l += d.abs().ln();
             }
             if s == 0.0 {
-                l = f64::NEG_INFINITY;
+                l = T::Wide::NEG_INFINITY;
             }
             out[bi] = T::from_f64(s);
-            out[nb + bi] = T::from_f64(l);
+            out[nb + bi] = T::narrow(l);
         }
         let ng = self.ng(a.0);
         let packed = Shape::new(&[2 * nb])?;
@@ -441,7 +453,6 @@ impl<T: Float> Tape<T> {
     /// Householder reflections with LAPACK's signs on `R`'s diagonal. The
     /// gradient needs the first `k` columns of each matrix independent.
     pub fn qr(&mut self, a: Var) -> Result<(Var, Var)> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let (nb, m, n) = mats(&sa)?;
         let k = m.min(n);
@@ -464,10 +475,10 @@ impl<T: Float> Tape<T> {
                     let src = &x[bi * m * n..(bi + 1) * m * n];
                     for i in 0..m {
                         for j in 0..n {
-                            cols[j * m + i] = src[i * n + j].to_f64();
+                            cols[j * m + i] = src[i * n + j].wide();
                         }
                     }
-                    dense::qr(cols, m, n, qt, r, tau, par);
+                    T::Wide::qr(cols, m, n, qt, r, tau, par);
                 },
             );
             for bi in 0..nb {
@@ -475,12 +486,12 @@ impl<T: Float> Tape<T> {
                 let q = &mut out[bi * m * k..(bi + 1) * m * k];
                 for i in 0..m {
                     for c in 0..k {
-                        q[i * k + c] = T::from_f64(blk[c * m + i]);
+                        q[i * k + c] = T::narrow(blk[c * m + i]);
                     }
                 }
                 let r = &mut out[nq + bi * k * n..nq + (bi + 1) * k * n];
                 for (o, &v) in r.iter_mut().zip(&blk[k * m..k * m + k * n]) {
-                    *o = T::from_f64(v);
+                    *o = T::narrow(v);
                 }
             }
         }
@@ -505,7 +516,6 @@ impl<T: Float> Tape<T> {
     /// The gradient is symmetric; that through the vectors of a repeated
     /// eigenvalue is not defined (infinite or NaN, as in PyTorch).
     pub fn eigh(&mut self, a: Var) -> Result<(Var, Var)> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let (nb, n) = square(&sa)?;
         let (sw, sv) = (with_tail(&sa, &[n])?, sa);
@@ -524,19 +534,19 @@ impl<T: Float> Tape<T> {
                     let (vt, rest) = rest.split_at_mut(n * n);
                     let (am, e) = rest.split_at_mut(n * n);
                     widen(am, &x[bi * n * n..(bi + 1) * n * n]);
-                    dense::eigh(am, n, ev, vt, e, par);
+                    T::Wide::eigh(am, n, ev, vt, e, par);
                 },
             );
             for bi in 0..nb {
                 let blk = &w[bi * per..(bi + 1) * per];
                 for (o, &e) in out[bi * n..(bi + 1) * n].iter_mut().zip(&blk[..n]) {
-                    *o = T::from_f64(e);
+                    *o = T::narrow(e);
                 }
                 let vt = &blk[n..n + n * n];
                 let o = &mut out[nb * n + bi * n * n..nb * n + (bi + 1) * n * n];
                 for r in 0..n {
                     for c in 0..n {
-                        o[r * n + c] = T::from_f64(vt[c * n + r]);
+                        o[r * n + c] = T::narrow(vt[c * n + r]);
                     }
                 }
             }
@@ -562,7 +572,6 @@ impl<T: Float> Tape<T> {
     /// bidiagonalization. Each left singular vector's first element at
     /// least half its largest is positive, its right one following.
     pub fn svd(&mut self, a: Var) -> Result<(Var, Var, Var)> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let (nb, m, n) = mats(&sa)?;
         let k = m.min(n);
@@ -597,13 +606,13 @@ impl<T: Float> Tape<T> {
                     if tall {
                         for i in 0..m {
                             for j in 0..n {
-                                cols[j * m + i] = src[i * n + j].to_f64();
+                                cols[j * m + i] = src[i * n + j].wide();
                             }
                         }
                     } else {
                         widen(cols, src);
                     }
-                    dense::svd_tall(cols, big, k, s, ut, vt, e, par);
+                    T::Wide::svd_tall(cols, big, k, s, ut, vt, e, par);
                     // Left vectors of A: rows of ut (tall) or of vt (wide);
                     // each right one follows its left one.
                     for c in 0..k {
@@ -629,15 +638,15 @@ impl<T: Float> Tape<T> {
                 let u = &mut out[bi * m * k..(bi + 1) * m * k];
                 for r in 0..m {
                     for c in 0..k {
-                        u[r * k + c] = T::from_f64(left[c * m + r]);
+                        u[r * k + c] = T::narrow(left[c * m + r]);
                     }
                 }
                 for (o, &e) in out[nu + bi * k..nu + (bi + 1) * k].iter_mut().zip(s) {
-                    *o = T::from_f64(e);
+                    *o = T::narrow(e);
                 }
                 let vh = &mut out[nu + ns + bi * k * n..nu + ns + (bi + 1) * k * n];
                 for (o, &e) in vh.iter_mut().zip(right) {
-                    *o = T::from_f64(e);
+                    *o = T::narrow(e);
                 }
             }
         }
@@ -688,7 +697,7 @@ impl<T: Float> Tape<T> {
                             let (yy, rest) = rest.split_at_mut(n * n);
                             let (gy, rest) = rest.split_at_mut(n * n);
                             let (m, st) = rest.split_at_mut(n * n);
-                            st[0] = 0.0;
+                            st[0] = T::Wide::ZERO;
                             let r = bi * n * n..(bi + 1) * n * n;
                             widen(yy, &y[r.clone()]);
                             widen(gy, &dy[r]);
@@ -745,14 +754,14 @@ impl<T: Float> Tape<T> {
             dense::matrices(&mut w[..nb * per], per, 2 * n * n * n, |bi, blk, par| {
                 let (z, rest) = blk.split_at_mut(n * n);
                 let (tmp, st) = rest.split_at_mut(n * n);
-                let mut sc = dy[off + bi].to_f64();
+                let mut sc = dy[off + bi].wide();
                 if let Some(y) = y {
-                    sc *= y[bi].to_f64();
+                    sc *= y[bi].wide();
                 }
                 identity(z, n);
                 let (lu, rest) = store[bi * lper..(bi + 1) * lper].split_at(n * n);
-                let failed = dense::lu_solve_t(lu, &rest[..n], n, z, n, tmp, par).is_err();
-                st[0] = f64::from(u8::from(failed));
+                let failed = T::Wide::lu_solve_t(lu, &rest[..n], n, z, n, tmp, par).is_err();
+                st[0] = flag(failed);
                 z.iter_mut().for_each(|v| *v *= sc);
             });
             narrow(&w, nb, per, n * n, &mut g)
@@ -793,14 +802,12 @@ impl<T: Float> Tape<T> {
                     widen(xx, &x[bi * n * k..(bi + 1) * n * k]);
                     // gB = A⁻ᵀ·gX; gA = −gB·Xᵀ.
                     let (lu, rest) = store[bi * lper..(bi + 1) * lper].split_at(n * n);
-                    st[0] = f64::from(u8::from(
-                        dense::lu_solve_t(lu, &rest[..n], n, gbb, k, tmp, par).is_err(),
-                    ));
+                    st[0] = flag(T::Wide::lu_solve_t(lu, &rest[..n], n, gbb, k, tmp, par).is_err());
                     mm_nt(gbb, xx, gab, n, n, k);
                 },
             );
         }
-        if (0..nb).any(|bi| w[(bi + 1) * per - 1] != 0.0) {
+        if (0..nb).any(|bi| w[(bi + 1) * per - 1] != T::Wide::ZERO) {
             self.wide = w;
             return Err(bad("matrix is singular"));
         }
@@ -810,13 +817,13 @@ impl<T: Float> Tape<T> {
             let (oa, ob) = md.offsets(bi);
             let blk = &w[bi * per..(bi + 1) * per];
             for (o, &v) in gb[ob..ob + n * k].iter_mut().zip(&blk[..n * k]) {
-                *o += T::from_f64(v);
+                *o += T::narrow(v);
             }
             for (o, &v) in ga[oa..oa + n * n]
                 .iter_mut()
                 .zip(&blk[n * k..n * k + n * n])
             {
-                *o -= T::from_f64(v);
+                *o -= T::narrow(v);
             }
         }
         self.wide = w;
@@ -851,21 +858,19 @@ impl<T: Float> Tape<T> {
                 widen(am, &xa[oa..oa + n * n]);
                 widen(gbb, &dy[bi * n * k..(bi + 1) * n * k]);
                 widen(xx, &x[bi * n * k..(bi + 1) * n * k]);
-                st[0] = f64::from(u8::from(
-                    dense::tri_solve(am, n, gbb, k, upper, true, par).is_err(),
-                ));
+                st[0] = flag(T::Wide::tri_solve(am, n, gbb, k, upper, true, par).is_err());
                 mm_nt(gbb, xx, gab, n, n, k);
                 // Only the triangle that was read.
                 for p in 0..n {
                     for q in 0..n {
                         if (upper && q < p) || (!upper && q > p) {
-                            gab[p * n + q] = 0.0;
+                            gab[p * n + q] = T::Wide::ZERO;
                         }
                     }
                 }
             });
         }
-        if (0..nb).any(|bi| w[(bi + 1) * per - 1] != 0.0) {
+        if (0..nb).any(|bi| w[(bi + 1) * per - 1] != T::Wide::ZERO) {
             self.wide = w;
             return Err(bad("matrix is singular"));
         }
@@ -875,13 +880,13 @@ impl<T: Float> Tape<T> {
             let (oa, ob) = md.offsets(bi);
             let blk = &w[bi * per..(bi + 1) * per];
             for (o, &v) in gb[ob..ob + n * k].iter_mut().zip(&blk[..n * k]) {
-                *o += T::from_f64(v);
+                *o += T::narrow(v);
             }
             for (o, &v) in ga[oa..oa + n * n]
                 .iter_mut()
                 .zip(&blk[n * k..n * k + n * n])
             {
-                *o -= T::from_f64(v);
+                *o -= T::narrow(v);
             }
         }
         self.wide = w;
@@ -892,6 +897,7 @@ impl<T: Float> Tape<T> {
 
     fn back_cholesky(&mut self, a: usize, i: usize, dy: &[T]) -> Result<()> {
         let (nb, n) = square(&self.shape(a))?;
+        let half = T::Wide::from_f64(0.5);
         let mut g = self.take_dirty(nb * n * n)?;
         // Per matrix: G, L, gL, S, status.
         let per = 4 * n * n + 1;
@@ -910,16 +916,16 @@ impl<T: Float> Tape<T> {
                 mm_tn(l, gl, s, n, n, n);
                 for p in 0..n {
                     for q in 0..=p {
-                        let v = 0.5 * s[p * n + q];
+                        let v = s[p * n + q] * half;
                         s[p * n + q] = v;
                         s[q * n + p] = v;
                     }
                 }
                 // G = L⁻ᵀ·S·L⁻¹: X = L⁻ᵀ·S, then G = L⁻ᵀ·Xᵀ.
-                let mut failed = dense::tri_solve(l, n, s, n, false, true, par).is_err();
+                let mut failed = T::Wide::tri_solve(l, n, s, n, false, true, par).is_err();
                 tr(s, n, n, x);
-                failed |= dense::tri_solve(l, n, x, n, false, true, par).is_err();
-                st[0] = f64::from(u8::from(failed));
+                failed |= T::Wide::tri_solve(l, n, x, n, false, true, par).is_err();
+                st[0] = flag(failed);
             });
             narrow(&w, nb, per, n * n, &mut g)
         };
@@ -965,8 +971,8 @@ impl<T: Float> Tape<T> {
                             ga[p * n + c] = (0..k).map(|t| q[p * k + t] * gr[t * n + c]).sum();
                         }
                         for t in 0..k {
-                            let v: f64 =
-                                (m..n).map(|c| xa[p * n + c].to_f64() * gr[t * n + c]).sum();
+                            let v: T::Wide =
+                                (m..n).map(|c| xa[p * n + c].wide() * gr[t * n + c]).sum();
                             gq[p * k + t] += v;
                         }
                     }
@@ -975,10 +981,10 @@ impl<T: Float> Tape<T> {
                 mm_tn(gq, q, cc, m, k, k);
                 for p in 0..k {
                     for t in 0..k {
-                        let a1: f64 = rr[p * n..p * n + k]
+                        let a1: T::Wide = rr[p * n..p * n + k]
                             .iter()
                             .zip(&gr[t * n..t * n + k])
-                            .map(|(x, y)| x * y)
+                            .map(|(&x, &y)| x * y)
                             .sum();
                         mk[p * k + t] = a1 - cc[p * k + t];
                     }
@@ -1001,12 +1007,12 @@ impl<T: Float> Tape<T> {
                             s -= rr[t * n + c] * row[c];
                         }
                         let d = rr[t * n + t];
-                        failed |= d == 0.0;
+                        failed |= d.to_f64() == 0.0;
                         row[t] = s / d;
                     }
                     ga[p * n..p * n + k].copy_from_slice(row);
                 }
-                st[0] = f64::from(u8::from(failed));
+                st[0] = flag(failed);
             });
             narrow(&w, nb, per, m * n, &mut g)
         };
@@ -1021,6 +1027,7 @@ impl<T: Float> Tape<T> {
 
     fn back_eigh(&mut self, a: usize, i: usize, dy: &[T]) -> Result<()> {
         let (nb, n) = square(&self.shape(a))?;
+        let half = T::Wide::from_f64(0.5);
         let mut g = self.take_dirty(nb * n * n)?;
         // Per matrix: the gradient, V, gV, inner, scratch, w, gw.
         let per = 5 * n * n + 2 * n;
@@ -1048,7 +1055,11 @@ impl<T: Float> Tape<T> {
                     for p in 0..n {
                         for q in 0..n {
                             let x = &mut inner[p * n + q];
-                            *x = if p == q { gw[p] } else { *x / (ev[q] - ev[p]) };
+                            *x = if p == q {
+                                gw[p]
+                            } else {
+                                over_gap(*x, ev[p], ev[q])
+                            };
                         }
                     }
                     // G = V·inner·Vᵀ, symmetrized.
@@ -1056,7 +1067,7 @@ impl<T: Float> Tape<T> {
                     mm_nt(tmp, v, inner, n, n, n);
                     for p in 0..n {
                         for q in 0..n {
-                            ga[p * n + q] = 0.5 * (inner[p * n + q] + inner[q * n + p]);
+                            ga[p * n + q] = (inner[p * n + q] + inner[q * n + p]) * half;
                         }
                     }
                 },
@@ -1066,7 +1077,7 @@ impl<T: Float> Tape<T> {
                     .iter_mut()
                     .zip(&w[bi * per..bi * per + n * n])
                 {
-                    *o = T::from_f64(e);
+                    *o = T::narrow(e);
                 }
             }
         }
@@ -1110,8 +1121,8 @@ impl<T: Float> Tape<T> {
                     let vo = nu + ns + bi * k * n;
                     for r in 0..k {
                         for c in 0..n {
-                            v[c * k + r] = f[vo + r * n + c].to_f64();
-                            gv[c * k + r] = dy[vo + r * n + c].to_f64();
+                            v[c * k + r] = f[vo + r * n + c].wide();
+                            gv[c * k + r] = dy[vo + r * n + c].wide();
                         }
                     }
                     mm_tn(u, gu, utgu, m, k, k);
@@ -1123,10 +1134,9 @@ impl<T: Float> Tape<T> {
                             inner[p * k + q] = if p == q {
                                 gs[p]
                             } else {
-                                let fpq = 1.0 / (s[q] * s[q] - s[p] * s[p]);
                                 let j = utgu[p * k + q] - utgu[q * k + p];
                                 let kk = vtgv[p * k + q] - vtgv[q * k + p];
-                                fpq * (j * s[q] + s[p] * kk)
+                                over_gap(j * s[q] + s[p] * kk, s[p] * s[p], s[q] * s[q])
                             };
                         }
                     }
@@ -1135,10 +1145,10 @@ impl<T: Float> Tape<T> {
                     for r in 0..m {
                         for c in 0..k {
                             let at = r * k + c;
-                            mu[at] = if s[c] != 0.0 {
+                            mu[at] = if s[c].to_f64() != 0.0 {
                                 (gu[at] - mu[at]) / s[c]
                             } else {
-                                0.0
+                                T::Wide::ZERO
                             };
                         }
                     }
@@ -1149,10 +1159,10 @@ impl<T: Float> Tape<T> {
                     for r in 0..n {
                         for c in 0..k {
                             let at = r * k + c;
-                            gv[at] = if s[c] != 0.0 {
+                            gv[at] = if s[c].to_f64() != 0.0 {
                                 (gv[at] - nv[at]) / s[c]
                             } else {
-                                0.0
+                                T::Wide::ZERO
                             };
                         }
                     }
@@ -1161,7 +1171,7 @@ impl<T: Float> Tape<T> {
                         let (lr, ur) = (&gu[p * k..(p + 1) * k], &u[p * k..(p + 1) * k]);
                         for q in 0..n {
                             let (vr, nr) = (&v[q * k..(q + 1) * k], &gv[q * k..(q + 1) * k]);
-                            let mut acc = 0.0;
+                            let mut acc = T::Wide::ZERO;
                             for c in 0..k {
                                 acc += lr[c] * vr[c] + ur[c] * nr[c];
                             }
@@ -1175,7 +1185,7 @@ impl<T: Float> Tape<T> {
                     .iter_mut()
                     .zip(&w[bi * per..bi * per + m * n])
                 {
-                    *o = T::from_f64(e);
+                    *o = T::narrow(e);
                 }
             }
         }

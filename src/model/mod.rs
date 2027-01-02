@@ -33,8 +33,9 @@ mod load;
 pub(crate) mod parts;
 mod run;
 mod stdlib;
-mod weights;
+pub(crate) mod weights;
 
+pub use crate::tensor::Recorded;
 pub use import::{import, import_maps, ImportOptions};
 pub use run::{Feed, Session};
 pub use weights::Weights;

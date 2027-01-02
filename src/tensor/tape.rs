@@ -5,17 +5,24 @@ mod fft;
 mod graph;
 mod index;
 mod linalg;
+mod quant;
+mod record;
 pub(crate) mod sample;
 mod transform;
 
 pub use conv::{Conv1d, Conv3d};
-pub use transform::CheckpointFn;
+pub use record::Recorded;
+pub use transform::{CheckpointFn, ScanFn};
+
+use std::sync::Arc;
 
 use super::conv::{Conv, Pass};
 use super::kernels::vectors;
 use super::kernels::{self as k, ConvGeom};
-use super::{Float, Shape, Tensor, MAX_DIMS};
+use super::{Float, QMatrix, QScratch, Shape, Tensor, MAX_DIMS};
 use crate::error::{Result, StatError};
+use crate::special::{tetragamma, trigamma};
+use std::f64::consts::LN_2;
 
 /// A value on a [`Tape`]: an index, valid until the tape is reset (or for
 /// good, for a parameter).
@@ -239,6 +246,11 @@ enum Op<T: Float> {
         logits: usize,
         ids: usize,
     },
+    /// A product with the quantized weights `at` of `frozen`.
+    Quantized {
+        x: usize,
+        at: usize,
+    },
     LayerNorm(usize, T),
     BatchNorm {
         x: usize,
@@ -252,7 +264,7 @@ enum Op<T: Float> {
     Conv2d(usize, usize, Conv2d),
     ConvT(usize, usize, Conv2d),
     /// With the places of the largest elements in `ids`.
-    MaxPool(usize, usize),
+    MaxPool(usize, usize, Pool2d),
     /// By [`Float::slide`], which finds the places again.
     MaxPoolBy(usize, Pool2d),
     AvgPool(usize, Pool2d),
@@ -319,7 +331,7 @@ enum Op<T: Float> {
     /// `f` of the `n` inputs listed at `at` in `ids`, recomputed for the
     /// gradient.
     Checkpoint {
-        f: transform::CheckpointFn<T>,
+        f: transform::Again<T>,
         at: usize,
         n: usize,
     },
@@ -334,6 +346,12 @@ enum Op<T: Float> {
     },
     /// Edge values summed into target rows.
     SegmentSum {
+        v: usize,
+        at: usize,
+        e: usize,
+    },
+    /// The largest edge values of target rows.
+    SegmentMax {
         v: usize,
         at: usize,
         e: usize,
@@ -364,13 +382,19 @@ pub struct Tape<T: Float = f32> {
     /// Indices of `index_select`s and `cross_entropy`s, and the positions
     /// of pooling maxima.
     ids: Vec<usize>,
+    /// Quantized weights of products.
+    frozen: Vec<Arc<QMatrix>>,
+    /// What those products work with.
+    qscratch: QScratch,
+    decoded: Vec<f32>,
     /// Per-channel statistics of batch norms.
     consts: Vec<T>,
-    /// `f64` values kept for backward (factorizations), dropped by
-    /// `reset`.
-    store: Vec<f64>,
-    /// `f64` scratch for the linear algebra kernels.
-    wide: Vec<f64>,
+    /// Values kept for backward (factorizations), dropped by `reset`.
+    store: Vec<T::Wide>,
+    /// Scratch for the linear algebra kernels.
+    wide: Vec<T::Wide>,
+    /// Scratch for the Fourier transforms.
+    waves: Vec<f64>,
     /// Values collected by `vmap` and `scan`.
     batch: Vec<Var>,
     /// The tape checkpointed functions run on.
@@ -390,17 +414,6 @@ impl<T: Float> Default for Tape<T> {
 
 fn bad(msg: &'static str) -> StatError {
     StatError::InvalidParameter(msg)
-}
-
-/// An error for a [`Dual`](super::Dual) element type in an operation that
-/// computes through `f64` and would drop the tangent.
-fn no_dual<T: Float>() -> Result<()> {
-    if T::DUAL {
-        return Err(bad(
-            "this operation does not carry dual tangents (forward mode)",
-        ));
-    }
-    Ok(())
 }
 
 fn mismatch(expected: usize, found: usize) -> StatError {
@@ -429,6 +442,11 @@ fn erfinv(x: f64) -> f64 {
         return f64::NEG_INFINITY;
     }
     crate::special::erf_inv(x).unwrap_or(f64::NAN)
+}
+
+/// The derivative of [`erfinv`].
+fn erfinv_slope(x: f64) -> f64 {
+    0.5 * std::f64::consts::PI.sqrt() * erfinv(x).powi(2).exp()
 }
 
 impl<T: Float> Unary<T> {
@@ -479,14 +497,26 @@ impl<T: Float> Unary<T> {
                     T::ZERO
                 }
             }
-            Unary::Exp2 => x.lift(f64::exp2, |x| x.exp2() * std::f64::consts::LN_2),
-            Unary::Log2 => x.lift(f64::log2, |x| 1.0 / (x * std::f64::consts::LN_2)),
-            Unary::Lgamma => x.lift(crate::special::ln_gamma, digamma),
-            Unary::Digamma => x.lift(digamma, crate::special::trigamma),
-            Unary::Erfinv => x.lift(erfinv, |x| {
-                let y = erfinv(x);
-                0.5 * std::f64::consts::PI.sqrt() * (y * y).exp()
-            }),
+            Unary::Exp2 => x.lift(&[
+                f64::exp2,
+                |x| x.exp2() * LN_2,
+                |x| x.exp2() * LN_2 * LN_2,
+                |x| x.exp2() * LN_2 * LN_2 * LN_2,
+            ]),
+            Unary::Log2 => x.lift(&[
+                f64::log2,
+                |x| 1.0 / (x * LN_2),
+                |x| -1.0 / (x * x * LN_2),
+                |x| 2.0 / (x * x * x * LN_2),
+            ]),
+            Unary::Lgamma => x.lift(&[crate::special::ln_gamma, digamma, trigamma, tetragamma]),
+            Unary::Digamma => x.lift(&[digamma, trigamma, tetragamma]),
+            Unary::Erfinv => x.lift(&[
+                erfinv,
+                erfinv_slope,
+                |x| 2.0 * erfinv(x) * erfinv_slope(x).powi(2),
+                |x| 2.0 * (1.0 + 4.0 * erfinv(x).powi(2)) * erfinv_slope(x).powi(3),
+            ]),
         }
     }
 
@@ -548,12 +578,10 @@ impl<T: Float> Unary<T> {
                     T::ZERO
                 }
             }
-            Unary::Exp2 => y * T::from_f64(std::f64::consts::LN_2),
-            Unary::Log2 => one / (x * T::from_f64(std::f64::consts::LN_2)),
-            Unary::Lgamma => x.lift(digamma, crate::special::trigamma),
-            // A dual's tangent here would need the tetragamma function:
-            // `digamma` refuses duals.
-            Unary::Digamma => T::from_f64(crate::special::trigamma(x.to_f64())),
+            Unary::Exp2 => y * T::from_f64(LN_2),
+            Unary::Log2 => one / (x * T::from_f64(LN_2)),
+            Unary::Lgamma => x.lift(&[digamma, trigamma, tetragamma]),
+            Unary::Digamma => x.lift(&[trigamma, tetragamma]),
             Unary::Erfinv => T::from_f64(0.5 * std::f64::consts::PI.sqrt()) * (y * y).exp(),
         };
         dy * d
@@ -630,7 +658,7 @@ impl Binary {
             }
             Binary::Pow => a.powf(b),
             // fmod is exact, so the f64 remainder is the T one.
-            Binary::Fmod => T::from_f64(a.to_f64() % b.to_f64()),
+            Binary::Fmod => a.remainder(b),
             Binary::Equal => flag(a == b),
             Binary::Less => flag(a < b),
             Binary::Greater => flag(a > b),
@@ -795,9 +823,13 @@ impl<T: Float> Tape<T> {
             pool: Vec::new(),
             links: Vec::new(),
             ids: Vec::new(),
+            frozen: Vec::new(),
+            qscratch: QScratch::new(),
+            decoded: Vec::new(),
             consts: Vec::new(),
             store: Vec::new(),
             wide: Vec::new(),
+            waves: Vec::new(),
             batch: Vec::new(),
             sub: None,
             budget: usize::MAX,
@@ -1148,6 +1180,7 @@ impl<T: Float> Tape<T> {
         }
         self.links.clear();
         self.ids.clear();
+        self.frozen.clear();
         self.consts.clear();
         self.store.clear();
         if self.budget != usize::MAX {
@@ -1311,7 +1344,6 @@ impl<T: Float> Tape<T> {
     /// integers (PyTorch's `digamma`); its gradient is the trigamma
     /// function.
     pub fn digamma(&mut self, a: Var) -> Result<Var> {
-        no_dual::<T>()?;
         self.unary(a, Unary::Digamma)
     }
     /// erf⁻¹(a): ±∞ at ±1, NaN outside [−1, 1] (PyTorch's `erfinv`).
@@ -1366,7 +1398,6 @@ impl<T: Float> Tape<T> {
     /// The remainder of `a / b` with the sign of `a` (C's `fmod`,
     /// PyTorch's `fmod`), broadcasting; NaN where `b` is 0.
     pub fn fmod(&mut self, a: Var, b: Var) -> Result<Var> {
-        no_dual::<T>()?;
         self.binary(a, b, Binary::Fmod)
     }
     /// 1 where `a = b`, else 0 (no gradient), broadcasting.
@@ -1874,7 +1905,6 @@ impl<T: Float> Tape<T> {
         fixed: Option<(&[f64], &[f64])>,
         batch: &mut [f64],
     ) -> Result<Var> {
-        no_dual::<T>()?;
         let s = self.shape_of(x)?;
         let (n, c) = match *s.dims() {
             [n, c, ..] => (n, c),
@@ -1913,6 +1943,19 @@ impl<T: Float> Tape<T> {
                     for ch in 0..c {
                         means[ch] = T::from_f64(m[ch]);
                         invs[ch] = T::from_f64(1.0 / (v[ch] + eps).sqrt());
+                    }
+                }
+                None if T::DUAL => {
+                    let n = T::Wide::from_f64(count as f64);
+                    for ch in 0..c {
+                        let all = || k::channel(&xd[ch * sp..], sp, c * sp).map(Float::wide);
+                        let mean = all().sum::<T::Wide>() / n;
+                        let off = all().map(|v| (v - mean) * (v - mean));
+                        let var = off.sum::<T::Wide>() / n;
+                        (batch[ch], batch[c + ch]) = (mean.to_f64(), var.to_f64());
+                        means[ch] = T::narrow(mean);
+                        let wide = (var + T::Wide::from_f64(eps)).sqrt();
+                        invs[ch] = T::narrow(T::Wide::ONE / wide);
                     }
                 }
                 None => {
@@ -2109,7 +2152,7 @@ impl<T: Float> Tape<T> {
         self.ids.resize(at + so.numel(), usize::MAX);
         let (ids, nodes) = (&mut self.ids, &self.nodes);
         k::max_pool(nodes[x.0].value.data(), n * c, &g, &mut out, &mut ids[at..]);
-        Ok(self.push(so, out, Op::MaxPool(x.0, at), ng))
+        Ok(self.push(so, out, Op::MaxPool(x.0, at, p), ng))
     }
 
     // ----- backward ------------------------------------------------------
@@ -2362,6 +2405,7 @@ impl<T: Float> Tape<T> {
                 }
                 self.acc(table, g);
             }
+            Op::Quantized { x, at } => self.back_quantized(x, at, dy)?,
             Op::CrossEntropy { logits, ids } => {
                 let sl = self.shape(logits);
                 let c = sl.dims()[1];
@@ -2422,6 +2466,16 @@ impl<T: Float> Tape<T> {
                     let (sd, sdx) = sums.split_at_mut(c);
                     crate::ml::par::pairs(sd, sdx, 2 * n * sp, |ch, sd, sdx| {
                         let (xd, dy) = (&xd[ch * sp..], &dy[ch * sp..]);
+                        if T::DUAL {
+                            let dy = || k::channel(dy, sp, c * sp);
+                            let x = k::channel(xd, sp, c * sp);
+                            *sd = dy().sum();
+                            *sdx = dy()
+                                .zip(x)
+                                .map(|(d, v)| d * (v - st[ch]) * st[c + ch])
+                                .sum();
+                            return;
+                        }
                         let by = k::moments_back(xd, dy, sp, c * sp, st[ch], st[c + ch]);
                         [*sd, *sdx] = by.map(T::from_f64);
                     });
@@ -2465,7 +2519,7 @@ impl<T: Float> Tape<T> {
             }
             Op::Conv2d(x, w, p) => self.back_conv(x, w, p, so, dy)?,
             Op::ConvT(x, w, p) => self.back_conv_t(x, w, p, so, dy)?,
-            Op::MaxPool(x, at) => {
+            Op::MaxPool(x, at, _) => {
                 let sx = self.shape(x);
                 let mut g = self.take(sx.numel())?;
                 for (o, &d) in dy.iter().enumerate() {

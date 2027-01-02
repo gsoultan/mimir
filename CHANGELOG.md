@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased: everything that mimir does
+
+mimir (Go) could do some things that ferrostat could not. It now can.
+
+- **Teaching models from scratch**, into files that the loaders open: a small language
+  model of Llama's shape (`llm::teach`), Whisper (`audio::teach_whisper`), CLIP
+  (`vision::teach_clip`), encoders for search and re-rankers (`text::teach_encoder`),
+  and the vocabularies they need (`text::learn_merges`, `text::learn_pieces`).
+- **Any network as a `.mim` file**: `model::Recorded` writes what a tape ran as a graph,
+  with names for inputs and outputs and any size of batch.
+- **One network over several devices**: `train::Sharded` splits the batch, the heads and
+  features of the layers (`Layouts::tensor_parallel`), or everything
+  (`Layouts::fully_sharded`). All ten optimizers take the steps there that they take on
+  a tape.
+- **Distributions with gradients** (`distributions::tape`): draws that gradients pass
+  through, log densities, entropies and KL divergences of what a network gives.
+- **Derivatives to any order through every operation**: dual numbers now pass through
+  linear algebra, Fourier transforms, sorting, scans, graph messages and draws too.
+- **Quantized weights in training**: a product with them lets gradients pass, so adapters
+  can be trained on a quantized network (`nn::QuantizedLinear`, QLoRA).
+- **Layers and losses**: recurrent layers that read both ways, the blocks of GPT-2 and
+  Llama with a cache of keys and values, rotary positions stretched as Llama 3's, focal
+  and Dice losses for many classes, and snapshots of an optimizer.
+- **Text of `.mim` language models**: `llm::Tokenizer` cuts it as llama.cpp does, and
+  `Pretrained::stream` gives the answer token by token.
+- Cosine distance for nearest neighbours, a list of the GPUs found (`engine::devices`),
+  and `data::download_mnist`, which fetches with the `curl` program and checks what came.
+- **Programs to start from** in `examples/`: handwritten digits, three generators of
+  pictures, a graph network, two players of the pole game, GPT-2 and Llama.
+- The 280 results of PyTorch that mimir's tests compare with are tests here too.
+- **Deep Q-learning that holds**: it adds up five rewards before it asks the network,
+  its target network follows slowly, and the result is the one that played best. It
+  learns to balance the pole with 35 of 36 seeds in the same time, where mimir's
+  settings did with 6.
+
 ## Unreleased: boosted trees train twice as fast on small tables
 
 - Trees whose nodes at one depth all ask the same question grow level by level over

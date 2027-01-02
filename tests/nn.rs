@@ -196,7 +196,7 @@ fn sigmoid(x: f64) -> f64 {
 fn recurrent_reference(cell: Cell, x: &Tensor<f64>, w: [&[f64]; 4], hid: usize) -> Vec<f64> {
     let (b, t, d) = (x.dims()[0], x.dims()[1], x.dims()[2]);
     let gates = match cell {
-        Cell::Rnn => 1,
+        Cell::Rnn | Cell::RnnRelu => 1,
         Cell::Gru => 3,
         Cell::Lstm => 4,
     };
@@ -222,6 +222,7 @@ fn recurrent_reference(cell: Cell, x: &Tensor<f64>, w: [&[f64]; 4], hid: usize) 
             for j in 0..hid {
                 nh[j] = match cell {
                     Cell::Rnn => (xa[j] + ha[j]).tanh(),
+                    Cell::RnnRelu => (xa[j] + ha[j]).max(0.0),
                     Cell::Lstm => {
                         let a = |q: usize| xa[q * hid + j] + ha[q * hid + j];
                         let (i, f, gg, o) =
@@ -246,7 +247,7 @@ fn recurrent_reference(cell: Cell, x: &Tensor<f64>, w: [&[f64]; 4], hid: usize) 
 
 #[test]
 fn recurrent_layers_match_direct_loops_and_differentiate() {
-    for cell in [Cell::Rnn, Cell::Lstm, Cell::Gru] {
+    for cell in [Cell::Rnn, Cell::RnnRelu, Cell::Lstm, Cell::Gru] {
         let mut rng = Rng::seed_from_u64(7);
         let mut tape = Tape::<f64>::new();
         let mut layer = Recurrent::new(&mut tape, cell, 3, 4, 1, &mut rng).unwrap();

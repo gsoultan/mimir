@@ -39,6 +39,7 @@ pub struct Builder {
     tables: Vec<Table>,
     key: &'static str,
     shape: String,
+    about: mim::Metadata,
 }
 
 const FULL: StatError = StatError::Unsupported("a model too large for a file of its graph");
@@ -52,7 +53,7 @@ fn single(v: f64) -> f32 {
     v as f32
 }
 
-fn attr(key: &str, value: AttrValueBuf) -> AttrBuf {
+pub fn attr(key: &str, value: AttrValueBuf) -> AttrBuf {
     AttrBuf {
         key: key.to_owned(),
         value,
@@ -60,7 +61,7 @@ fn attr(key: &str, value: AttrValueBuf) -> AttrBuf {
 }
 
 impl Builder {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let mut graph = GraphBuf::new();
         graph.sym_dims.push(SymDimBuf {
             name: "rows".to_owned(),
@@ -71,7 +72,16 @@ impl Builder {
             tables: Vec::new(),
             key: SHAPE,
             shape: String::new(),
+            about: mim::Metadata::new(),
         }
+    }
+
+    /// Adds to the metadata.
+    pub fn about(&mut self, more: &mim::Metadata) {
+        let more = more.0.iter();
+        self.about
+            .0
+            .extend(more.map(|(k, v)| (k.clone(), v.clone())));
     }
 
     /// Sets the shape by which the model is read again: JSON.
@@ -97,7 +107,7 @@ impl Builder {
         Ok(id)
     }
 
-    fn dims(&self, v: V) -> Vec<i64> {
+    pub fn dims(&self, v: V) -> Vec<i64> {
         let v = self.graph.values.get(v as usize);
         v.map_or(Vec::new(), |v| v.shape.iter().map(|d| d.0).collect())
     }
@@ -114,6 +124,13 @@ impl Builder {
     /// The rows given: `[rows, width]`.
     pub fn input(&mut self, width: usize) -> Result<V> {
         let v = self.value("input", DType::F32, &[ROWS, int(width)?], ValueKind::Input)?;
+        self.main()?.inputs.push(v);
+        Ok(v)
+    }
+
+    /// An input of any shape and type.
+    pub fn given(&mut self, name: &str, shape: &[i64], of: DType) -> Result<V> {
+        let v = self.value(name, of, shape, ValueKind::Input)?;
         self.main()?.inputs.push(v);
         Ok(v)
     }
@@ -214,7 +231,7 @@ impl Builder {
     }
 
     /// An operation with one result.
-    fn op(
+    pub fn op(
         &mut self,
         opcode: Opcode,
         inputs: &[V],
@@ -321,8 +338,13 @@ impl Builder {
 
     /// A number, of `rank` dimensions of 1.
     pub fn number(&mut self, v: f64, rank: usize) -> Result<V> {
+        self.constant(v, &vec![1; rank])
+    }
+
+    /// `v` everywhere.
+    pub fn constant(&mut self, v: f64, shape: &[i64]) -> Result<V> {
         let attrs = vec![attr("value", AttrValueBuf::Float(v))];
-        self.op(Opcode::CONST, &[], DType::F32, &vec![1; rank], attrs)
+        self.op(Opcode::CONST, &[], DType::F32, shape, attrs)
     }
 
     pub fn reshape(&mut self, a: V, shape: &[i64]) -> Result<V> {
@@ -463,8 +485,10 @@ impl Builder {
             v.tensor = u32::try_from(at.map_err(|_| FULL)?).map_err(|_| FULL)?;
         }
         let graph = graph.encode().map_err(file_error)?;
-        let mut about = mim::Metadata::new();
-        about.insert(self.key, mim::Value::String(self.shape.clone()));
+        let mut about = self.about.clone();
+        if !self.shape.is_empty() {
+            about.insert(self.key, mim::Value::String(self.shape.clone()));
+        }
         let about = about.encode().map_err(file_error)?;
         let mut w = mim::Writer::new();
         for t in order {
@@ -476,6 +500,14 @@ impl Builder {
         w.add_section(SectionKind::METADATA, false, &about)
             .map_err(file_error)?;
         to(&mut w)
+    }
+
+    pub fn to_mim(&self) -> Result<Vec<u8>> {
+        self.write(|w| w.to_vec().map_err(file_error))
+    }
+
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
+        self.write(|w| w.write_file(path).map_err(written))
     }
 }
 
@@ -530,7 +562,7 @@ pub trait Export: Describe {
     fn to_mim(&self) -> Result<Vec<u8>> {
         let mut b = Builder::new();
         self.describe(&mut b)?;
-        b.write(|w| w.to_vec().map_err(file_error))
+        b.to_mim()
     }
 
     /// Writes a file of the model: whole to a temporary one beside `path`,
@@ -546,7 +578,7 @@ pub trait Export: Describe {
     {
         let mut b = Builder::new();
         self.describe(&mut b)?;
-        b.write(|w| w.write_file(path).map_err(written))
+        b.save(path)
     }
 }
 

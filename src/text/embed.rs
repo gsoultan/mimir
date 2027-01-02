@@ -75,7 +75,29 @@ pub struct EncoderConfig {
     pub document_prompt: String,
 }
 
+/// Whether a file's metadata is that of a text encoder that [`Encoder`]
+/// opens, BERT or Nomic BERT (mimir's `embed.IsEncoder`).
+#[must_use]
+pub fn is_encoder(md: MetadataView<'_>) -> bool {
+    matches!(
+        md.get_str("general.architecture"),
+        Some("bert" | "nomic-bert")
+    )
+}
+
 impl EncoderConfig {
+    /// An encoder's shape from a file's metadata, without its weights
+    /// (mimir's `embed.ReadConfig`).
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::Unsupported`] for another architecture than
+    /// [`is_encoder`] takes; [`StatError::BadModel`] for a missing or
+    /// unlikely number.
+    pub fn from_metadata(md: MetadataView<'_>) -> Result<Self> {
+        Self::read(md)
+    }
+
     fn read(md: MetadataView<'_>) -> Result<Self> {
         let name = md.get_str("general.architecture").unwrap_or("");
         let arch = match name {
@@ -850,7 +872,7 @@ impl Encoder {
 
 /// How many of `a` and `b` tokens to keep of a pair, cutting the longer one
 /// first until `most` are left.
-fn fit(a: usize, b: usize, most: usize) -> (usize, usize) {
+pub(super) fn fit(a: usize, b: usize, most: usize) -> (usize, usize) {
     if a + b <= most {
         return (a, b);
     }

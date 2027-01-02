@@ -42,11 +42,12 @@ pub(crate) mod strips;
 pub(crate) mod tape;
 pub(crate) mod tiles;
 mod transform;
+pub(crate) mod wide;
 
 pub use dual::Dual;
 pub use half::{Bf16, F16};
 pub use quant::{QMatrix, QScratch, QType};
-pub use tape::{CheckpointFn, Conv1d, Conv2d, Conv3d, Pool2d, Tape, Var};
+pub use tape::{CheckpointFn, Conv1d, Conv2d, Conv3d, Pool2d, Recorded, ScanFn, Tape, Var};
 pub use transform::{hessian, hvp, jacobian, jacobian_fwd, jvp, vjp};
 
 use crate::error::{Result, StatError};
@@ -89,9 +90,38 @@ pub trait Float:
     const EPSILON: Self;
     /// The smallest positive normal number of the type.
     const MIN_POSITIVE: Self;
-    /// Whether values carry a tangent ([`Dual`]): operations that compute
-    /// through `f64` refuse them rather than drop it.
+    /// Whether values carry a tangent ([`Dual`]).
     const DUAL: bool = false;
+    /// What sums and factorizations are computed in: `f64`, or a [`Dual`]
+    /// of it.
+    #[doc(hidden)]
+    type Wide: wide::Solve;
+    /// The value as its wide type (exact).
+    #[doc(hidden)]
+    fn wide(self) -> Self::Wide;
+    /// The nearest value to `v`.
+    #[doc(hidden)]
+    fn narrow(v: Self::Wide) -> Self;
+    /// How many numbers a value is made of.
+    #[doc(hidden)]
+    const PARTS: usize = 1;
+    /// Number `i` of them.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn part(self, _i: usize) -> f64 {
+        self.to_f64()
+    }
+    /// Sets number `i` of them.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn set_part(&mut self, _i: usize, v: f64) {
+        *self = Self::from_f64(v);
+    }
+    /// The remainder of `self / by` with the sign of `self`.
+    #[doc(hidden)]
+    fn remainder(self, by: Self) -> Self {
+        Self::from_f64(self.to_f64() % by.to_f64())
+    }
     /// The nearest value to `v`.
     fn from_f64(v: f64) -> Self;
     /// The value as `f64` (exact).
@@ -124,12 +154,11 @@ pub trait Float:
     fn is_nan(self) -> bool;
     /// `true` for a finite value.
     fn is_finite(self) -> bool;
-    /// `f(x)` for a scalar function on `f64` with derivative `df`: the
-    /// value through `f64`, and for a [`Dual`] the tangent by the chain
-    /// rule.
-    fn lift(self, f: fn(f64) -> f64, df: fn(f64) -> f64) -> Self {
-        let _ = df;
-        Self::from_f64(f(self.to_f64()))
+    /// `f[0](x)` for a scalar function on `f64` followed by its derivatives:
+    /// the value through `f64`, and for a [`Dual`] the tangent by the chain
+    /// rule, NaN past the last derivative.
+    fn lift(self, f: &[fn(f64) -> f64]) -> Self {
+        Self::from_f64(f.first().map_or(f64::NAN, |f| f(self.to_f64())))
     }
     /// `erf x`, from ferrostat's `f64` erf.
     fn erf(self) -> Self {
@@ -198,6 +227,18 @@ pub trait Float:
         let _ = (pass, cv, a, b, out);
         false
     }
+    /// `out = x · wᵀ` for quantized `w`. Says whether it did.
+    #[doc(hidden)]
+    fn quantized(
+        x: &[Self],
+        m: usize,
+        w: &QMatrix,
+        out: &mut [Self],
+        scratch: &mut QScratch,
+    ) -> Result<bool> {
+        let _ = (x, m, w, out, scratch);
+        Ok(false)
+    }
 }
 
 macro_rules! float_impl {
@@ -209,6 +250,15 @@ macro_rules! float_impl {
             const NEG_INFINITY: Self = <$t>::NEG_INFINITY;
             const EPSILON: Self = <$t>::EPSILON;
             const MIN_POSITIVE: Self = <$t>::MIN_POSITIVE;
+            type Wide = f64;
+            #[inline(always)]
+            fn wide(self) -> f64 {
+                self as f64
+            }
+            #[inline(always)]
+            fn narrow(v: f64) -> Self {
+                v as $t
+            }
             #[inline(always)]
             fn from_f64(v: f64) -> Self {
                 v as $t
@@ -270,6 +320,16 @@ macro_rules! float_impl {
 }
 float_impl!(
     f32,
+    fn quantized(
+        x: &[f32],
+        m: usize,
+        w: &QMatrix,
+        out: &mut [f32],
+        scratch: &mut QScratch,
+    ) -> Result<bool> {
+        quant::qmatmul(x, m, w, out, scratch)?;
+        Ok(true)
+    },
     #[inline(always)]
     fn exp(self) -> Self {
         fast::exp(self)

@@ -24,6 +24,10 @@ pub enum Distance {
     Chebyshev,
     /// `(Σ |aᵢ − bᵢ|ᵖ)^(1/p)` for `p ≥ 1`.
     Minkowski(f64),
+    /// `1 − a·b / (|a| |b|)`, 1 where a vector is all zeros (mimir's
+    /// `Cosine`). Not a metric: neighbours are found by looking at all
+    /// points.
+    Cosine,
 }
 
 impl Distance {
@@ -37,6 +41,20 @@ impl Distance {
             Distance::Manhattan => a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum(),
             Distance::Chebyshev => a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs())),
             Distance::Minkowski(p) => a.iter().zip(b).map(|(x, y)| (x - y).abs().powf(p)).sum(),
+            Distance::Cosine => {
+                let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+                for (x, y) in a.iter().zip(b) {
+                    ab += x * y;
+                    aa += x * x;
+                    bb += y * y;
+                }
+                let n = (aa * bb).sqrt();
+                if n > 0.0 {
+                    (1.0 - ab / n).max(0.0)
+                } else {
+                    1.0
+                }
+            }
         }
     }
 
@@ -45,7 +63,7 @@ impl Distance {
         match self {
             Distance::Euclidean => reduced.sqrt(),
             Distance::Minkowski(p) => reduced.powf(1.0 / p),
-            Distance::Manhattan | Distance::Chebyshev => reduced,
+            Distance::Manhattan | Distance::Chebyshev | Distance::Cosine => reduced,
         }
     }
 
@@ -55,7 +73,7 @@ impl Distance {
         match self {
             Distance::Euclidean => dist * dist,
             Distance::Minkowski(p) => dist.powf(p),
-            Distance::Manhattan | Distance::Chebyshev => dist,
+            Distance::Manhattan | Distance::Chebyshev | Distance::Cosine => dist,
         }
     }
 
@@ -63,6 +81,10 @@ impl Distance {
     /// `[lo, hi]`: a lower bound for every point inside it.
     #[inline]
     pub(crate) fn reduced_to_box(self, q: &[f64], lo: &[f64], hi: &[f64]) -> f64 {
+        if self == Distance::Cosine {
+            // A box holds every angle to `q` but its corners': no bound.
+            return 0.0;
+        }
         let gaps = q
             .iter()
             .zip(lo.iter().zip(hi))
@@ -72,6 +94,7 @@ impl Distance {
             Distance::Manhattan => gaps.sum(),
             Distance::Chebyshev => gaps.fold(0.0, f64::max),
             Distance::Minkowski(p) => gaps.map(|g| g.powf(p)).sum(),
+            Distance::Cosine => 0.0,
         }
     }
 
@@ -261,7 +284,7 @@ struct Search {
 impl Search {
     fn new(x: &Matrix, distance: Distance) -> Result<Self> {
         let (n, d) = x.shape();
-        let by = if n < 4 * GROUP {
+        let by = if n < 4 * GROUP || distance == Distance::Cosine {
             By::Rows
         } else if d <= TREE_COLS && n < u32::MAX as usize {
             By::Tree(KdTree::new(x, distance)?)
@@ -726,6 +749,26 @@ fn sums(b: &mut Builder, distance: Distance, x: V, table: V, (n, d): (usize, usi
     b.two(Opcode::POW, sum, root)
 }
 
+/// One less the cosine of the angle from each row to each of `table`,
+/// `[rows, n]`; 1 from a row of zeros, as mimir's `neighbors` has it.
+fn cosines(b: &mut Builder, x: V, table: V) -> Result<V> {
+    let dots = b.product_turned(x, table)?;
+    let xx = b.two(Opcode::MUL, x, x)?;
+    let xx = b.reduce(xx, false, 1)?;
+    let nx = b.one(Opcode::SQRT, xx)?;
+    let tt = b.two(Opcode::MUL, table, table)?;
+    let tt = b.reduce(tt, false, 1)?;
+    let nt = b.one(Opcode::SQRT, tt)?;
+    let nt = b.permute(nt, &[1, 0])?;
+    let den = b.two(Opcode::MUL, nx, nt)?;
+    let least = b.number(1e-30, 2)?;
+    let den = b.two(Opcode::MAX, den, least)?;
+    let den = b.one(Opcode::RECIP, den)?;
+    let cos = b.two(Opcode::MUL, dots, den)?;
+    let one = b.number(1.0, 2)?;
+    b.less(one, cos)
+}
+
 /// Rows near each row by Euclidean distance, `[rows, m]`: which, how far, and
 /// 1 for the `k` nearest. Products find `m`, whose differences tell which are
 /// nearest: they are exact where products are not.
@@ -794,6 +837,7 @@ fn describe(
         Distance::Manhattan => ("manhattan", 1.0),
         Distance::Chebyshev => ("chebyshev", 0.0),
         Distance::Minkowski(p) => ("minkowski", p),
+        Distance::Cosine => ("cosine", 0.0),
     };
     if matches!(metric, "chebyshev" | "minkowski") {
         b.own();
@@ -810,6 +854,10 @@ fn describe(
     let (at, far, share) = if config.distance == Distance::Euclidean {
         let (at, far, within) = euclidean(b, x, table, shape, saved::middle(&search.x), k)?;
         (at, far, Some(within))
+    } else if config.distance == Distance::Cosine {
+        let far = cosines(b, x, table)?;
+        let (far, at) = b.least(far, k)?;
+        (at, far, None)
     } else {
         let far = sums(b, config.distance, x, table, shape)?;
         let (far, at) = b.least(far, k)?;
@@ -866,6 +914,7 @@ fn read(model: &Model) -> Result<(Config, Search, usize, Vec<f64>)> {
         "manhattan" => Distance::Manhattan,
         "chebyshev" => Distance::Chebyshev,
         "minkowski" => Distance::Minkowski(t.number("P").ok_or(DAMAGED)?),
+        "cosine" => Distance::Cosine,
         _ => {
             return Err(StatError::Unsupported(
                 "nearest neighbours by the angle between rows",
@@ -957,6 +1006,21 @@ impl Restore for FittedKnnRegressor {
 mod tests {
     use super::*;
     use crate::random::Rng;
+
+    /// Cosine neighbours are those of the smallest angle, in memory and in
+    /// a file.
+    #[test]
+    fn cosine_neighbours() {
+        let x = Matrix::from_vec(4, 2, vec![1.0, 0.0, 10.0, 1.0, 0.0, 1.0, -1.0, -1.0]).unwrap();
+        let s = Search::new(&x, Distance::Cosine).unwrap();
+        let mut best = vec![(0.0, 0); 2];
+        let q = [0.0, 5.0];
+        s.nearest(|_| &q[..], 2, &mut best);
+        assert_eq!(best[0].1, 2);
+        assert!(best[0].0.abs() < 1e-12);
+        assert_eq!(best[1].1, 1);
+        assert_eq!(Distance::Cosine.reduced(&[0.0, 0.0], &[1.0, 2.0]), 1.0);
+    }
 
     /// Every way to search finds the same rows as comparing with all.
     #[test]

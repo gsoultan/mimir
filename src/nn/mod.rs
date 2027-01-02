@@ -42,17 +42,22 @@
 
 pub mod attention;
 pub mod checkpoint;
+pub mod decoder;
 pub mod layers;
 pub mod loss;
 pub mod optim;
 pub mod rnn;
 
-pub use attention::{MultiheadAttention, TransformerBlock};
+pub use attention::{DotProduct, MultiheadAttention, TransformerBlock};
+pub use decoder::{
+    DecoderBlock, FeedForward, GatedMlp, KvCache, Mlp, Norm, RopeScaling, RotaryEmbedding,
+    SelfAttention,
+};
 pub use layers::{
     Conv1dLayer, Conv3dLayer, ConvTranspose1dLayer, GatConv, GcnConv, Graph, GroupNorm, Lora,
-    SageConv, Upsample,
+    QuantizedLinear, SageConv, Upsample,
 };
-pub use rnn::{Cell, Recurrent};
+pub use rnn::{Cell, Recurrent, RecurrentSpec};
 
 use crate::error::{Result, StatError};
 use crate::random::Rng;
@@ -175,6 +180,14 @@ impl Linear {
             inp,
             out,
         })
+    }
+}
+
+impl Linear {
+    /// How many features it takes, and how many it makes.
+    #[must_use]
+    pub fn features(&self) -> (usize, usize) {
+        (self.inp, self.out)
     }
 }
 
@@ -433,6 +446,13 @@ impl RmsNorm {
             eps: 1e-6,
         })
     }
+
+    /// Sets what is added to the mean square (Llama has 1e-5 or 1e-6).
+    #[must_use]
+    pub fn eps(mut self, eps: f64) -> Self {
+        self.eps = eps;
+        self
+    }
 }
 
 impl<T: Float> Module<T> for RmsNorm {
@@ -629,6 +649,10 @@ pub enum Activation {
     LeakyRelu(f64),
     /// Exact GELU.
     Gelu,
+    /// `x σ(1.702 x)`, the GELU of OpenAI's CLIP.
+    QuickGelu,
+    /// GELU by its tanh approximation, GPT-2's `gelu_new`.
+    GeluTanh,
     /// `x σ(x)`.
     Silu,
     /// `tanh x`.
@@ -680,6 +704,22 @@ impl<T: Float> Module<T> for Activation {
             Activation::Relu6 => tape.relu6(x),
             Activation::LeakyRelu(s) => tape.leaky_relu(x, T::from_f64(s)),
             Activation::Gelu => tape.gelu(x),
+            Activation::QuickGelu => {
+                let s = tape.scale(x, T::from_f64(1.702))?;
+                let s = tape.sigmoid(s)?;
+                tape.mul(x, s)
+            }
+            Activation::GeluTanh => {
+                let x3 = tape.powf(x, T::from_f64(3.0))?;
+                let x3 = tape.scale(x3, T::from_f64(0.044_715))?;
+                let inner = tape.add(x, x3)?;
+                let c = (2.0 / std::f64::consts::PI).sqrt();
+                let inner = tape.scale(inner, T::from_f64(c))?;
+                let t = tape.tanh(inner)?;
+                let t = tape.shift(t, T::ONE)?;
+                let y = tape.mul(x, t)?;
+                tape.scale(y, T::from_f64(0.5))
+            }
             Activation::Silu => tape.silu(x),
             Activation::Tanh => tape.tanh(x),
             Activation::Sigmoid => tape.sigmoid(x),

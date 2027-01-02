@@ -3,7 +3,8 @@
 use super::{file_error, Model};
 use crate::error::{Result, StatError};
 use crate::map::bytes_of;
-use crate::tensor::{Float, Tape, Tensor, Var};
+use crate::tensor::quant::quantize;
+use crate::tensor::{Float, QType, Tape, Tensor, Var};
 use mim::{DType as Type, Metadata, SectionKind, TensorInfo, Value};
 use std::any::Any;
 use std::borrow::Cow;
@@ -73,6 +74,7 @@ pub struct Weights<'a> {
     items: Vec<Item<'a>>,
     about: Metadata,
     half: bool,
+    quant: Option<QType>,
     hash: bool,
 }
 
@@ -98,6 +100,18 @@ impl<'a> Weights<'a> {
         self
     }
 
+    /// Writes the matrices added from here on quantized as `to`, as
+    /// llama.cpp quantizes weights (mimir's `Quantize`), those whose rows
+    /// are whole blocks of it; others as before. `Q8_0` keeps 8.5 bits of a
+    /// value and answers within a few thousandths; `Q4K` 4.5 bits.
+    /// [`Model::load`] decodes them; loaders of networks multiply by them
+    /// as they are.
+    #[must_use]
+    pub fn quantize(mut self, to: Option<QType>) -> Self {
+        self.quant = to;
+        self
+    }
+
     /// Whether the file has SHA-256 hashes, by which
     /// [`mim::File::verify_hashes`] finds damage. Every tensor is read
     /// twice then.
@@ -111,6 +125,13 @@ impl<'a> Weights<'a> {
     #[must_use]
     pub fn text(mut self, key: &str, value: &str) -> Self {
         self.about.insert(key, Value::String(value.to_owned()));
+        self
+    }
+
+    /// Adds every value of `md` to the metadata.
+    #[must_use]
+    pub(crate) fn with_metadata(mut self, md: Metadata) -> Self {
+        self.about.0.extend(md.0);
         self
     }
 
@@ -128,7 +149,7 @@ impl<'a> Weights<'a> {
                 found: data.len(),
             });
         }
-        let (of, data) = self.encode(data)?;
+        let (of, data) = self.encode(data, dims)?;
         self.push(name.to_owned(), of, dims, Cow::Owned(data));
         Ok(self)
     }
@@ -150,11 +171,15 @@ impl<'a> Weights<'a> {
             let t = tape.value(*p)?;
             let single = (t as &dyn Any).downcast_ref::<Tensor<f32>>();
             let (of, data) = match single {
-                Some(t) if cfg!(target_endian = "little") && !self.half => {
+                Some(t)
+                    if cfg!(target_endian = "little")
+                        && !self.half
+                        && !self.quantized(t.dims()) =>
+                {
                     (Type::F32, Cow::Borrowed(bytes_of(t.data())))
                 }
                 _ => {
-                    let (of, data) = self.encode(t.data())?;
+                    let (of, data) = self.encode(t.data(), t.dims())?;
                     (of, Cow::Owned(data))
                 }
             };
@@ -183,7 +208,7 @@ impl<'a> Weights<'a> {
             };
             let mut v = Tensor::<T>::zeros(&[c, r])?;
             turn(t.data(), c, v.data_mut());
-            let (of, data) = self.encode(v.data())?;
+            let (of, data) = self.encode(v.data(), &[c, r])?;
             let name = format!("{prefix}{}", name.as_ref());
             self.push(name, of, &[c, r], Cow::Owned(data));
         }
@@ -200,10 +225,30 @@ impl<'a> Weights<'a> {
         });
     }
 
-    fn encode<T: Float>(&self, v: &[T]) -> Result<(Type, Vec<u8>)> {
+    /// Whether a tensor of `dims` is written quantized.
+    fn quantized(&self, dims: &[usize]) -> bool {
+        match (self.quant, dims) {
+            (Some(q), &[_, cols]) => cols > 0 && cols.is_multiple_of(q.block_size()),
+            _ => false,
+        }
+    }
+
+    fn encode<T: Float>(&self, v: &[T], dims: &[usize]) -> Result<(Type, Vec<u8>)> {
         let double = std::mem::size_of::<T>() == 8;
         if T::DUAL {
             return Err(StatError::Unsupported("files of numbers with a tangent"));
+        }
+        if let (Some(q), true) = (self.quant, self.quantized(dims)) {
+            #[allow(clippy::cast_possible_truncation)]
+            let f: Vec<f32> = v.iter().map(|x| x.to_f64() as f32).collect();
+            let mut out = vec![0u8; q.bytes(v.len()).ok_or(StatError::MemoryBudget)?];
+            quantize(q, &f, &mut out)?;
+            let of = match q {
+                QType::Q8_0 => Type::Q8_0,
+                QType::Q4K => Type::Q4_K,
+                QType::Q6K => Type::Q6_K,
+            };
+            return Ok((of, out));
         }
         let (of, size) = match (self.half, double) {
             (true, _) => (Type::BF16, 2),
@@ -408,5 +453,44 @@ impl Model {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::random::Rng;
+
+    fn ok<V>(r: Result<V>) -> V {
+        r.unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Quantized matrices read back within a step of their blocks; what is
+    /// not whole blocks stays exact.
+    #[test]
+    fn writes_matrices_quantized() {
+        let mut tape = Tape::<f32>::new();
+        let mut rng = Rng::seed_from_u64(4);
+        let w = ok(tape.param(ok(Tensor::<f32>::randn(&[3, 64], &mut rng))));
+        let b = ok(tape.param(ok(Tensor::<f32>::randn(&[3], &mut rng))));
+        let names = [("w", w), ("b", b)];
+        let path = std::env::temp_dir().join("ferrostat-weights-q8.mim");
+        ok(ok(Weights::new()
+            .quantize(Some(QType::Q8_0))
+            .params("", &tape, &names))
+        .save(&path));
+        let (was_w, was_b) = (
+            ok(tape.value(w)).data().to_vec(),
+            ok(tape.value(b)).data().to_vec(),
+        );
+        ok(tape.param_mut(w)).0.fill(0.0);
+        ok(tape.param_mut(b)).0.fill(0.0);
+        ok(ok(Model::open(&path)).load("", &mut tape, &names));
+        let top = was_w.iter().fold(0f32, |m, v| m.max(v.abs()));
+        for (a, c) in ok(tape.value(w)).data().iter().zip(&was_w) {
+            assert!((a - c).abs() <= top / 100.0, "{a} {c}");
+        }
+        assert_eq!(ok(tape.value(b)).data(), &was_b[..]);
+        let _ = std::fs::remove_file(&path);
     }
 }

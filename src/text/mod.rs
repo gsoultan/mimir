@@ -1,5 +1,6 @@
 //! Text (mimir's `text`): BERT's WordPiece tokenizer and a BERT encoder
-//! with a classifier.
+//! with a classifier, and vocabularies learned from texts: byte-pair
+//! merges ([`learn_merges`]) and SentencePiece pieces ([`learn_pieces`]).
 //!
 //! ```
 //! use ferrostat::text::{build_vocab, Bert, BertConfig, Tokenizer};
@@ -18,11 +19,16 @@
 
 pub(crate) mod bpe;
 mod embed;
+mod learn;
+pub(crate) mod subword;
+mod teach;
 pub mod tokenizer;
 mod unicode;
 mod unigram;
 
-pub use embed::{chance, Encoder, EncoderArch, EncoderConfig, Pooling};
+pub use embed::{chance, is_encoder, Encoder, EncoderArch, EncoderConfig, Pooling};
+pub use learn::{learn_merges, learn_pieces, Pieces, PIECE_BOS, PIECE_EOS, PIECE_UNK};
+pub use teach::{self_examples, teach_encoder, EncoderTeaching, Example, MIN_EXAMPLES};
 
 pub use tokenizer::{build_vocab, Tokenizer, CLS, MASK, PAD, SEP, UNK};
 pub use unigram::Unigram;

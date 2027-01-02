@@ -37,6 +37,7 @@
 //! ```
 
 mod csv;
+mod fetch;
 mod idx;
 mod number;
 mod parquet;
@@ -46,6 +47,7 @@ mod stats;
 mod stream;
 
 pub use csv::{read_csv, Classes, CsvRows, CsvShards, Table};
+pub use fetch::download_mnist;
 pub use idx::{mnist, read_idx};
 pub use parquet::{ParquetRows, ParquetShards};
 pub use source::{Rows, Slices, SlicesRows, Source, Synthetic, SyntheticRows};

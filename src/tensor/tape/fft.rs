@@ -11,7 +11,7 @@
 //! whatever the element type, lanes in parallel, and gradients are
 //! PyTorch's for the real views.
 
-use super::{bad, no_dual, Op, Tape, Var};
+use super::{bad, Op, Tape, Var};
 use crate::error::Result;
 use crate::tensor::{Float, Shape, MAX_DIMS};
 use std::f64::consts::PI;
@@ -294,24 +294,27 @@ fn complex_lanes<T: Float>(
 ) -> Result<()> {
     let plan = Plan::new(n)?;
     let at = |l: usize, j: usize| ((l / inner * n + j) * inner + l % inner) * 2;
-    transform_lanes(
-        w,
-        plan,
-        outer * inner,
-        inverse,
-        |l, x| {
-            for j in 0..n {
-                x[2 * j] = src[at(l, j)].to_f64();
-                x[2 * j + 1] = src[at(l, j) + 1].to_f64();
-            }
-        },
-        |l, x| {
-            for j in 0..n {
-                out[at(l, j)] = T::from_f64(scale * x[2 * j]);
-                out[at(l, j) + 1] = T::from_f64(scale * x[2 * j + 1]);
-            }
-        },
-    )
+    for p in 0..T::PARTS {
+        transform_lanes(
+            w,
+            plan,
+            outer * inner,
+            inverse,
+            |l, x| {
+                for j in 0..n {
+                    x[2 * j] = src[at(l, j)].part(p);
+                    x[2 * j + 1] = src[at(l, j) + 1].part(p);
+                }
+            },
+            |l, x| {
+                for j in 0..n {
+                    out[at(l, j)].set_part(p, scale * x[2 * j]);
+                    out[at(l, j) + 1].set_part(p, scale * x[2 * j + 1]);
+                }
+            },
+        )?;
+    }
+    Ok(())
 }
 
 impl<T: Float> Tape<T> {
@@ -319,7 +322,6 @@ impl<T: Float> Tape<T> {
     /// complex dimension `axis`, `X[k] = Σ x[j]·e^(−2πi·jk/n)` (PyTorch's
     /// `torch.fft.fft`).
     pub fn fft(&mut self, a: Var, axis: usize) -> Result<Var> {
-        no_dual::<T>()?;
         self.complex_transform(a, axis, FftKind::Forward)
     }
 
@@ -327,7 +329,6 @@ impl<T: Float> Tape<T> {
     /// complex dimension `axis`, `x[j] = Σ X[k]·e^(2πi·jk/n) / n`
     /// (PyTorch's `torch.fft.ifft`).
     pub fn ifft(&mut self, a: Var, axis: usize) -> Result<Var> {
-        no_dual::<T>()?;
         self.complex_transform(a, axis, FftKind::Inverse)
     }
 
@@ -341,7 +342,7 @@ impl<T: Float> Tape<T> {
         let inverse = matches!(kind, FftKind::Inverse);
         let mut out = self.take_dirty(sa.numel())?;
         let scale = if inverse { 1.0 / n as f64 } else { 1.0 };
-        let mut w = std::mem::take(&mut self.wide);
+        let mut w = std::mem::take(&mut self.waves);
         let r = complex_lanes(
             &mut w,
             self.data(a.0),
@@ -352,7 +353,7 @@ impl<T: Float> Tape<T> {
             scale,
             &mut out,
         );
-        self.wide = w;
+        self.waves = w;
         if let Err(e) = r {
             self.give(out);
             return Err(e);
@@ -366,7 +367,6 @@ impl<T: Float> Tape<T> {
     /// complex tensor (PyTorch's `torch.fft.rfft`): the others are their
     /// conjugates.
     pub fn rfft(&mut self, a: Var, axis: usize) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let d = sa.dims();
         if axis >= d.len() {
@@ -380,33 +380,35 @@ impl<T: Float> Tape<T> {
         let so = reshaped(d, axis, h, true)?;
         let mut out = self.take_dirty(so.numel())?;
         let plan = Plan::new(n)?;
-        let mut w = std::mem::take(&mut self.wide);
+        let mut w = std::mem::take(&mut self.waves);
         let r = {
             let src = self.data(a.0);
             let o = &mut out;
-            transform_lanes(
-                &mut w,
-                plan,
-                outer * inner,
-                false,
-                |l, x| {
-                    let (lo, li) = (l / inner, l % inner);
-                    for j in 0..n {
-                        x[2 * j] = src[(lo * n + j) * inner + li].to_f64();
-                        x[2 * j + 1] = 0.0;
-                    }
-                },
-                |l, x| {
-                    let (lo, li) = (l / inner, l % inner);
-                    for k in 0..h {
-                        let at = ((lo * h + k) * inner + li) * 2;
-                        o[at] = T::from_f64(x[2 * k]);
-                        o[at + 1] = T::from_f64(x[2 * k + 1]);
-                    }
-                },
-            )
+            (0..T::PARTS).try_for_each(|p| {
+                transform_lanes(
+                    &mut w,
+                    plan,
+                    outer * inner,
+                    false,
+                    |l, x| {
+                        let (lo, li) = (l / inner, l % inner);
+                        for j in 0..n {
+                            x[2 * j] = src[(lo * n + j) * inner + li].part(p);
+                            x[2 * j + 1] = 0.0;
+                        }
+                    },
+                    |l, x| {
+                        let (lo, li) = (l / inner, l % inner);
+                        for k in 0..h {
+                            let at = ((lo * h + k) * inner + li) * 2;
+                            o[at].set_part(p, x[2 * k]);
+                            o[at + 1].set_part(p, x[2 * k + 1]);
+                        }
+                    },
+                )
+            })
         };
-        self.wide = w;
+        self.waves = w;
         if let Err(e) = r {
             self.give(out);
             return Err(e);
@@ -431,7 +433,6 @@ impl<T: Float> Tape<T> {
     /// parts of frequency 0 and, for an even `n`, `n/2` are ignored.
     /// `None` means `n = 2(m − 1)` for `m` frequencies.
     pub fn irfft(&mut self, a: Var, axis: usize, n: Option<usize>) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.shape_of(a)?;
         let cd = complex_dims(&sa)?;
         if axis >= cd.len() {
@@ -450,43 +451,45 @@ impl<T: Float> Tape<T> {
         let mut out = self.take_dirty(so.numel())?;
         let plan = Plan::new(n)?;
         let scale = 1.0 / n as f64;
-        let mut w = std::mem::take(&mut self.wide);
+        let mut w = std::mem::take(&mut self.waves);
         let r = {
             let src = self.data(a.0);
             let o = &mut out;
-            transform_lanes(
-                &mut w,
-                plan,
-                outer * inner,
-                true,
-                |l, x| {
-                    let (lo, li) = (l / inner, l % inner);
-                    // The Hermitian spectrum of length n.
-                    for k in 0..h {
-                        let (re, im) = if k < m {
-                            let at = ((lo * m + k) * inner + li) * 2;
-                            (src[at].to_f64(), src[at + 1].to_f64())
-                        } else {
-                            (0.0, 0.0)
-                        };
-                        let im = if k == 0 || 2 * k == n { 0.0 } else { im };
-                        x[2 * k] = re;
-                        x[2 * k + 1] = im;
-                        if k > 0 && k < n - k {
-                            x[2 * (n - k)] = re;
-                            x[2 * (n - k) + 1] = -im;
+            (0..T::PARTS).try_for_each(|p| {
+                transform_lanes(
+                    &mut w,
+                    plan,
+                    outer * inner,
+                    true,
+                    |l, x| {
+                        let (lo, li) = (l / inner, l % inner);
+                        // The Hermitian spectrum of length n.
+                        for k in 0..h {
+                            let (re, im) = if k < m {
+                                let at = ((lo * m + k) * inner + li) * 2;
+                                (src[at].part(p), src[at + 1].part(p))
+                            } else {
+                                (0.0, 0.0)
+                            };
+                            let im = if k == 0 || 2 * k == n { 0.0 } else { im };
+                            x[2 * k] = re;
+                            x[2 * k + 1] = im;
+                            if k > 0 && k < n - k {
+                                x[2 * (n - k)] = re;
+                                x[2 * (n - k) + 1] = -im;
+                            }
                         }
-                    }
-                },
-                |l, x| {
-                    let (lo, li) = (l / inner, l % inner);
-                    for j in 0..n {
-                        o[(lo * n + j) * inner + li] = T::from_f64(scale * x[2 * j]);
-                    }
-                },
-            )
+                    },
+                    |l, x| {
+                        let (lo, li) = (l / inner, l % inner);
+                        for j in 0..n {
+                            o[(lo * n + j) * inner + li].set_part(p, scale * x[2 * j]);
+                        }
+                    },
+                )
+            })
         };
-        self.wide = w;
+        self.waves = w;
         if let Err(e) = r {
             self.give(out);
             return Err(e);
@@ -516,7 +519,7 @@ impl<T: Float> Tape<T> {
         let sa = self.shape(a);
         let so = self.shape(i);
         let mut g = self.take_dirty(sa.numel())?;
-        let mut w = std::mem::take(&mut self.wide);
+        let mut w = std::mem::take(&mut self.waves);
         let r = match kind {
             // The adjoint of F is n times the inverse transform, that of
             // the inverse transform F/n.
@@ -533,27 +536,29 @@ impl<T: Float> Tape<T> {
                 let h = n / 2 + 1;
                 let plan = Plan::new(n)?;
                 let o = &mut g;
-                transform_lanes(
-                    &mut w,
-                    plan,
-                    outer * inner,
-                    true,
-                    |l, x| {
-                        let (lo, li) = (l / inner, l % inner);
-                        x.iter_mut().for_each(|v| *v = 0.0);
-                        for k in 0..h {
-                            let at = ((lo * h + k) * inner + li) * 2;
-                            x[2 * k] = dy[at].to_f64();
-                            x[2 * k + 1] = dy[at + 1].to_f64();
-                        }
-                    },
-                    |l, x| {
-                        let (lo, li) = (l / inner, l % inner);
-                        for j in 0..n {
-                            o[(lo * n + j) * inner + li] = T::from_f64(x[2 * j]);
-                        }
-                    },
-                )
+                (0..T::PARTS).try_for_each(|p| {
+                    transform_lanes(
+                        &mut w,
+                        plan,
+                        outer * inner,
+                        true,
+                        |l, x| {
+                            let (lo, li) = (l / inner, l % inner);
+                            x.iter_mut().for_each(|v| *v = 0.0);
+                            for k in 0..h {
+                                let at = ((lo * h + k) * inner + li) * 2;
+                                x[2 * k] = dy[at].part(p);
+                                x[2 * k + 1] = dy[at + 1].part(p);
+                            }
+                        },
+                        |l, x| {
+                            let (lo, li) = (l / inner, l % inner);
+                            for j in 0..n {
+                                o[(lo * n + j) * inner + li].set_part(p, x[2 * j]);
+                            }
+                        },
+                    )
+                })
             }
             // rfft(gx)/n, the frequencies that have a mirror image
             // doubled, cut or padded to the input's m.
@@ -565,45 +570,47 @@ impl<T: Float> Tape<T> {
                 let plan = Plan::new(n)?;
                 let scale = 1.0 / n as f64;
                 let o = &mut g;
-                transform_lanes(
-                    &mut w,
-                    plan,
-                    outer * inner,
-                    false,
-                    |l, x| {
-                        let (lo, li) = (l / inner, l % inner);
-                        for j in 0..n {
-                            x[2 * j] = dy[(lo * n + j) * inner + li].to_f64();
-                            x[2 * j + 1] = 0.0;
-                        }
-                    },
-                    |l, x| {
-                        let (lo, li) = (l / inner, l % inner);
-                        for k in 0..m {
-                            let at = ((lo * m + k) * inner + li) * 2;
-                            let (re, im) = if k < h {
-                                let f = if k == 0 || 2 * k == n {
-                                    scale
+                (0..T::PARTS).try_for_each(|p| {
+                    transform_lanes(
+                        &mut w,
+                        plan,
+                        outer * inner,
+                        false,
+                        |l, x| {
+                            let (lo, li) = (l / inner, l % inner);
+                            for j in 0..n {
+                                x[2 * j] = dy[(lo * n + j) * inner + li].part(p);
+                                x[2 * j + 1] = 0.0;
+                            }
+                        },
+                        |l, x| {
+                            let (lo, li) = (l / inner, l % inner);
+                            for k in 0..m {
+                                let at = ((lo * m + k) * inner + li) * 2;
+                                let (re, im) = if k < h {
+                                    let f = if k == 0 || 2 * k == n {
+                                        scale
+                                    } else {
+                                        2.0 * scale
+                                    };
+                                    let im = if k == 0 || 2 * k == n {
+                                        0.0
+                                    } else {
+                                        x[2 * k + 1]
+                                    };
+                                    (f * x[2 * k], f * im)
                                 } else {
-                                    2.0 * scale
+                                    (0.0, 0.0)
                                 };
-                                let im = if k == 0 || 2 * k == n {
-                                    0.0
-                                } else {
-                                    x[2 * k + 1]
-                                };
-                                (f * x[2 * k], f * im)
-                            } else {
-                                (0.0, 0.0)
-                            };
-                            o[at] = T::from_f64(re);
-                            o[at + 1] = T::from_f64(im);
-                        }
-                    },
-                )
+                                o[at].set_part(p, re);
+                                o[at + 1].set_part(p, im);
+                            }
+                        },
+                    )
+                })
             }
         };
-        self.wide = w;
+        self.waves = w;
         if let Err(e) = r {
             self.give(g);
             return Err(e);

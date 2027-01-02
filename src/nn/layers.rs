@@ -6,7 +6,8 @@
 use super::{check_dim, last_dim, uniform, Linear, Module};
 use crate::error::{Result, StatError};
 use crate::random::Rng;
-use crate::tensor::{Conv1d, Conv3d, Float, Tape, Tensor, Var};
+use crate::tensor::{Conv1d, Conv3d, Float, QMatrix, QType, Shape, Tape, Tensor, Var, MAX_DIMS};
+use std::sync::Arc;
 
 fn bad(msg: &'static str) -> StatError {
     StatError::InvalidParameter(msg)
@@ -395,6 +396,106 @@ impl<T: Float> Module<T> for Lora {
     }
 }
 
+/// A [`Linear`] layer of block-quantized weights, in 1 or ½ a byte each,
+/// which don't train, with a low-rank adapter that does if asked for: a
+/// [`Lora`] on top of a quantized model (QLoRA, Dettmers et al. 2023).
+///
+/// ```
+/// use ferrostat::nn::{Linear, Module, QuantizedLinear};
+/// use ferrostat::random::Rng;
+/// use ferrostat::tensor::{QType, Tape};
+/// # fn main() -> Result<(), ferrostat::StatError> {
+/// let mut rng = Rng::seed_from_u64(1);
+/// let mut tape = Tape::<f32>::new();
+/// let base = Linear::new(&mut tape, 64, 10, &mut rng)?;
+/// let small = QuantizedLinear::new(&mut tape, &base, QType::Q8_0)?;
+/// let mut layer = small.lora(&mut tape, 4, 8.0, &mut rng)?;
+/// let x = tape.input_fn(&[2, 64], |i| (i % 7) as f32)?;
+/// let y = layer.forward(&mut tape, x)?;
+/// assert_eq!(tape.value(y)?.dims(), &[2, 10]);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone)]
+pub struct QuantizedLinear {
+    /// `[out, in]`, each row a whole number of blocks.
+    pub weight: Arc<QMatrix>,
+    /// `[out]`, if any, which doesn't train.
+    pub bias: Option<Var>,
+    /// The adapter's `[in, rank]` and `[rank, out]` and their scale.
+    adapter: Option<(Var, Var, f64)>,
+}
+
+impl QuantizedLinear {
+    /// The weights of `base` as `qt` holds them; its bias, if any, stops
+    /// training. The inputs must be a multiple of the size of a block: 32
+    /// for [`QType::Q8_0`] and 256 for the others.
+    pub fn new<T: Float>(tape: &mut Tape<T>, base: &Linear, qt: QType) -> Result<Self> {
+        let w = tape.value(base.weight)?;
+        let (inp, out) = (base.inp, base.out);
+        let v = w.data();
+        let turned: Vec<f32> = (0..out * inp)
+            .map(|i| v[i % inp * out + i / inp].to_f64() as f32)
+            .collect();
+        let weight = Arc::new(QMatrix::quantize(qt, &turned, out, inp)?);
+        if let Some(b) = base.bias {
+            tape.set_trainable(b, false)?;
+        }
+        Ok(Self::from_parts(weight, base.bias))
+    }
+
+    /// A layer of weights that are quantized already, such as those of a
+    /// language model's file.
+    #[must_use]
+    pub fn from_parts(weight: Arc<QMatrix>, bias: Option<Var>) -> Self {
+        Self {
+            weight,
+            bias,
+            adapter: None,
+        }
+    }
+
+    /// Adds a trainable update of rank `rank` scaled by `alpha / rank`,
+    /// zero at the start, as [`Lora::new`] does.
+    pub fn lora<T: Float>(
+        mut self,
+        tape: &mut Tape<T>,
+        rank: usize,
+        alpha: f64,
+        rng: &mut Rng,
+    ) -> Result<Self> {
+        check_dim("rank must be at least 1", rank)?;
+        let (inp, out) = (self.weight.cols(), self.weight.rows());
+        let a = tape.param(uniform(&[inp, rank], 1.0 / (inp as f64).sqrt(), rng)?)?;
+        let b = tape.param(Tensor::zeros(&[rank, out])?)?;
+        self.adapter = Some((a, b, alpha / rank as f64));
+        Ok(self)
+    }
+}
+
+impl<T: Float> Module<T> for QuantizedLinear {
+    fn forward(&mut self, tape: &mut Tape<T>, x: Var) -> Result<Var> {
+        let mut y = tape.matmul_quantized(x, &self.weight)?;
+        if let Some(b) = self.bias {
+            y = tape.add(y, b)?;
+        }
+        let Some((a, b, scale)) = self.adapter else {
+            return Ok(y);
+        };
+        let inp = self.weight.cols();
+        let shape = last_dim(tape, x, inp)?;
+        let flat = tape.reshape(x, &[shape.numel() / inp, inp])?;
+        let xa = tape.matmul(flat, a)?;
+        let d = tape.matmul(xa, b)?;
+        let d = tape.scale(d, T::from_f64(scale))?;
+        let d = tape.reshape(d, tape.value(y)?.shape().dims())?;
+        tape.add(y, d)
+    }
+    fn params(&self) -> Vec<Var> {
+        self.adapter.map_or_else(Vec::new, |(a, b, _)| vec![a, b])
+    }
+}
+
 /// A directed graph of `nodes` nodes and edges `src[e] → dst[e]`, with
 /// the coefficients graph layers need computed once.
 #[derive(Debug, Clone)]
@@ -467,6 +568,93 @@ impl Graph {
     /// The number of edges.
     pub fn edges(&self) -> usize {
         self.src.len()
+    }
+
+    /// The graph with one edge from every node to itself after its other
+    /// edges, in place of the loops it has (PyG's `add_self_loops` after
+    /// `remove_self_loops`).
+    pub fn with_self_loops(&self) -> Result<Self> {
+        Self::new(self.nodes, &self.loop_src, &self.loop_dst)
+    }
+
+    // What message passing is made of: node features `[nodes, …]` to the
+    // edges, and edge features `[edges, …]` to the nodes they go to.
+
+    /// The features of each edge's source, the `x_j` of PyG's message
+    /// functions: `[nodes, …] → [edges, …]`.
+    pub fn source<T: Float>(&self, tape: &mut Tape<T>, x: Var) -> Result<Var> {
+        self.leading(tape, x, self.nodes)?;
+        tape.index_select(x, &self.src)
+    }
+
+    /// The features of each edge's target, PyG's `x_i`.
+    pub fn target<T: Float>(&self, tape: &mut Tape<T>, x: Var) -> Result<Var> {
+        self.leading(tape, x, self.nodes)?;
+        tape.index_select(x, &self.dst)
+    }
+
+    /// The sum of the edge features `m` that go to each node, in the order
+    /// of the edges, zero where none do: `[edges, …] → [nodes, …]`.
+    pub fn sum<T: Float>(&self, tape: &mut Tape<T>, m: Var) -> Result<Var> {
+        self.pooled(tape, m, |tape, m| {
+            tape.segment_sum(m, &self.dst, self.nodes)
+        })
+    }
+
+    /// As [`sum`](Self::sum), divided by how many edges go to the node.
+    pub fn mean<T: Float>(&self, tape: &mut Tape<T>, m: Var) -> Result<Var> {
+        self.pooled(tape, m, |tape, m| {
+            let w = tape.input_fn(&[self.edges(), 1], |e| T::from_f64(self.mean[e]))?;
+            let m = tape.mul(m, w)?;
+            tape.segment_sum(m, &self.dst, self.nodes)
+        })
+    }
+
+    /// The largest of each edge feature that goes to a node, zero where
+    /// none do.
+    pub fn max<T: Float>(&self, tape: &mut Tape<T>, m: Var) -> Result<Var> {
+        self.pooled(tape, m, |tape, m| {
+            tape.segment_max(m, &self.dst, self.nodes)
+        })
+    }
+
+    /// The softmax of the edge scores `m` over the edges that go to the
+    /// same node (PyG's `softmax(src, index)`).
+    pub fn softmax<T: Float>(&self, tape: &mut Tape<T>, m: Var) -> Result<Var> {
+        // The answer does not depend on the shift, which gets no gradient.
+        let top = tape.detach(m)?;
+        let top = self.max(tape, top)?;
+        let top = self.target(tape, top)?;
+        let d = tape.sub(m, top)?;
+        let e = tape.exp(d)?;
+        let all = self.sum(tape, e)?;
+        let all = self.target(tape, all)?;
+        tape.div(e, all)
+    }
+
+    fn leading<T: Float>(&self, tape: &Tape<T>, x: Var, n: usize) -> Result<Shape> {
+        let s = tape.value(x)?.shape();
+        if s.dims().first() != Some(&n) {
+            return Err(bad("features must be [nodes, …] or [edges, …]"));
+        }
+        Ok(s)
+    }
+
+    /// `f` of edge features in one row each.
+    fn pooled<T: Float>(
+        &self,
+        tape: &mut Tape<T>,
+        m: Var,
+        f: impl FnOnce(&mut Tape<T>, Var) -> Result<Var>,
+    ) -> Result<Var> {
+        let s = self.leading(tape, m, self.edges())?;
+        let k = s.dims().iter().skip(1).product();
+        let flat = tape.reshape(m, &[self.edges(), k])?;
+        let y = f(tape, flat)?;
+        let mut dims = [self.nodes; MAX_DIMS];
+        let n = s.ndim();
+        dims[1..n].copy_from_slice(&s.dims()[1..]);
+        tape.reshape(y, &dims[..n])
     }
 }
 

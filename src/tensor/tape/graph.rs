@@ -188,6 +188,81 @@ impl<T: Float> Tape<T> {
         Ok(self.push(so, out, Op::SegmentSum { v: v.0, at, e }, ng))
     }
 
+    /// `y[i] = max_{e: dst[e] = i} v[e]` in each column of `v` (`[edges,
+    /// k]`): `[nodes, k]`, zero for a node that no edge goes to. Values that
+    /// tie share the gradient equally.
+    pub fn segment_max(&mut self, v: Var, dst: &[usize], nodes: usize) -> Result<Var> {
+        let sv = self.shape_of(v)?;
+        let [e, k] = *sv.dims() else {
+            return Err(bad("segment_max needs [edges, k]"));
+        };
+        if e != dst.len() {
+            return Err(bad("one target per edge"));
+        }
+        let at = self.store_edges(None, dst, nodes)?;
+        let so = Shape::new(&[nodes, k])?;
+        let mut out = self.take(so.numel())?;
+        out.fill(T::NEG_INFINITY);
+        let vd = self.data(v.0);
+        for (r, &d) in self.ids[at..at + e].iter().enumerate() {
+            let row = &mut out[d * k..(d + 1) * k];
+            for (o, &x) in row.iter_mut().zip(&vd[r * k..(r + 1) * k]) {
+                // A NaN stays.
+                if x > *o || x.is_nan() {
+                    *o = x;
+                }
+            }
+        }
+        // `seen` marks the nodes that an edge goes to.
+        let seen = self.ids.len();
+        self.ids.resize(seen + nodes, 0);
+        for i in at..at + e {
+            let d = self.ids[i];
+            self.ids[seen + d] = 1;
+        }
+        for (row, &s) in out.chunks_exact_mut(k.max(1)).zip(&self.ids[seen..]) {
+            if s == 0 {
+                row.fill(T::ZERO);
+            }
+        }
+        self.ids.truncate(seen);
+        let ng = self.ng(v.0);
+        Ok(self.push(so, out, Op::SegmentMax { v: v.0, at, e }, ng))
+    }
+
+    pub(super) fn back_segment_max(
+        &mut self,
+        [v, y]: [usize; 2],
+        at: usize,
+        e: usize,
+        dy: &[T],
+    ) -> Result<()> {
+        let k = self.shape(v).dims()[1];
+        // How many values share each maximum.
+        let mut ties = self.take(dy.len())?;
+        let mut g = self.take(e * k)?;
+        let (vd, top) = (self.data(v), self.data(y));
+        let dst = &self.ids[at..at + e];
+        for (r, &d) in dst.iter().enumerate() {
+            for j in d * k..(d + 1) * k {
+                if vd[r * k + j - d * k] == top[j] {
+                    ties[j] += T::ONE;
+                }
+            }
+        }
+        for (r, &d) in dst.iter().enumerate() {
+            for j in d * k..(d + 1) * k {
+                let i = r * k + j - d * k;
+                if vd[i] == top[j] {
+                    g[i] = dy[j] / ties[j];
+                }
+            }
+        }
+        self.give(ties);
+        self.acc(v, g);
+        Ok(())
+    }
+
     pub(super) fn back_aggregate(
         &mut self,
         x: usize,

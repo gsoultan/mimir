@@ -12,7 +12,7 @@ const NONE: u32 = u32::MAX;
 const END: &str = "</w>";
 
 /// Whether `c` is a letter: `\p{L}`.
-fn letter(c: char) -> bool {
+pub(super) fn letter(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphabetic()
     } else {
@@ -21,7 +21,7 @@ fn letter(c: char) -> bool {
 }
 
 /// Whether `c` is a number: `\p{N}`.
-fn number(c: char) -> bool {
+pub(super) fn number(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_digit()
     } else {
@@ -30,7 +30,7 @@ fn number(c: char) -> bool {
 }
 
 /// GPT-2's printable character for a byte.
-fn printable(b: u8) -> char {
+pub(super) fn printable(b: u8) -> char {
     let plain = |b: u8| matches!(b, b'!'..=b'~' | 0xA1..=0xAC | 0xAE..);
     if plain(b) {
         return char::from(b);
@@ -276,6 +276,162 @@ impl Bpe {
                 }
             }
             i = x.next;
+        }
+    }
+}
+
+/// Learns a vocabulary of at most `size` tokens, and its merges, for
+/// CLIP's tokenizer from `texts`, as CLIP's was learned (mimir's
+/// `clip.LearnVocab`): the 256 bytes as GPT-2 writes them, alone and
+/// ending a word (`</w>`), then the pairs that most often stand side by
+/// side in the texts' words ([`learn_merges`](super::learn_merges)), then
+/// `<|startoftext|>` and `<|endoftext|>`. Words are cut as the tokenizer
+/// cuts them, from the lowercased text.
+pub(crate) fn learn_clip_vocab<S: AsRef<str>>(
+    texts: &[S],
+    size: usize,
+) -> (Vec<String>, Vec<String>) {
+    let mut tokens: Vec<String> = (0..=255u8).map(|b| printable(b).to_string()).collect();
+    tokens.extend((0..=255u8).map(|b| format!("{}{END}", printable(b))));
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for t in texts {
+        let text: String = t.as_ref().chars().flat_map(char::to_lowercase).collect();
+        let mut rest = text.trim_start();
+        while !rest.is_empty() {
+            let (word, more) = rest.split_at(first_word(rest).max(1).min(rest.len()));
+            *counts.entry(word.to_owned()).or_insert(0) += 1;
+            rest = more.trim_start();
+        }
+    }
+    let mut words: Vec<(String, usize)> = counts.into_iter().collect();
+    words.sort_unstable();
+    let mut syms: Vec<Vec<String>> = Vec::with_capacity(words.len());
+    let mut weights = Vec::with_capacity(words.len());
+    for (w, n) in &words {
+        let mut s: Vec<String> = w.bytes().map(|b| printable(b).to_string()).collect();
+        if let Some(last) = s.last_mut() {
+            last.push_str(END);
+        }
+        syms.push(s);
+        weights.push(*n);
+    }
+    let mut seen: HashMap<String, ()> = tokens.iter().map(|t| (t.clone(), ())).collect();
+    let n = size.saturating_sub(tokens.len() + 2);
+    let mut merges = Vec::new();
+    for (a, b) in super::learn_merges(&mut syms, &weights, n) {
+        merges.push(format!("{a} {b}"));
+        let t = a + &b;
+        if !seen.contains_key(&t) {
+            seen.insert(t.clone(), ());
+            tokens.push(t);
+        }
+    }
+    tokens.push("<|startoftext|>".to_owned());
+    tokens.push("<|endoftext|>".to_owned());
+    (tokens, merges)
+}
+
+/// The length of the first word of `s` as Whisper's teacher cuts words: a
+/// space and a run of letters, numbers or other symbols, or a run of
+/// spaces (mimir's `` ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+``).
+fn first_piece(s: &str) -> usize {
+    let lead = usize::from(s.starts_with(' '));
+    let rest = &s[lead..];
+    let run = |t: &str, f: &dyn Fn(char) -> bool| t.find(|c| !f(c)).unwrap_or(t.len());
+    let other = |c: char| !letter(c) && !number(c) && !c.is_whitespace();
+    let word = match rest.chars().next() {
+        Some(c) if letter(c) => run(rest, &letter),
+        Some(c) if number(c) => run(rest, &number),
+        Some(c) if other(c) => run(rest, &other),
+        _ => 0,
+    };
+    if word > 0 {
+        lead + word
+    } else {
+        run(s, &char::is_whitespace).max(1).min(s.len())
+    }
+}
+
+/// Learns a byte-level vocabulary of at most `size` tokens and its merges
+/// for Whisper's teacher (mimir's `learnBytePieces`): the 256 bytes as
+/// GPT-2 writes them, then the pairs that most often stand side by side in
+/// the words of the texts, each after a space.
+pub(crate) fn learn_byte_pieces<S: AsRef<str>>(
+    texts: &[S],
+    size: usize,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let mut tokens: Vec<String> = (0..=255u8).map(|b| printable(b).to_string()).collect();
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for t in texts {
+        let text = format!(" {}", t.as_ref().trim());
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let (w, more) = rest.split_at(first_piece(rest));
+            *counts.entry(w.to_owned()).or_insert(0) += 1;
+            rest = more;
+        }
+    }
+    let mut words: Vec<(String, usize)> = counts.into_iter().collect();
+    words.sort_unstable();
+    let mut syms: Vec<Vec<String>> = words
+        .iter()
+        .map(|(w, _)| w.bytes().map(|b| printable(b).to_string()).collect())
+        .collect();
+    let weights: Vec<usize> = words.iter().map(|w| w.1).collect();
+    let mut seen: HashMap<String, ()> = tokens.iter().map(|t| (t.clone(), ())).collect();
+    let merges = super::learn_merges(&mut syms, &weights, size.saturating_sub(tokens.len()));
+    for (a, b) in &merges {
+        let t = format!("{a}{b}");
+        if !seen.contains_key(&t) {
+            seen.insert(t.clone(), ());
+            tokens.push(t);
+        }
+    }
+    (tokens, merges)
+}
+
+/// Encodes text by the vocabulary and merges [`learn_byte_pieces`] learned:
+/// each word's bytes merged pair by pair, the lowest rank first.
+pub(crate) struct BytePieces {
+    ids: HashMap<String, u32>,
+    ranks: HashMap<(String, String), usize>,
+}
+
+impl BytePieces {
+    pub(crate) fn new(tokens: &[String], merges: &[(String, String)]) -> Self {
+        let mut ids = HashMap::with_capacity(tokens.len());
+        for (i, t) in tokens.iter().enumerate() {
+            ids.entry(t.clone())
+                .or_insert(u32::try_from(i).unwrap_or(u32::MAX));
+        }
+        let mut ranks = HashMap::with_capacity(merges.len());
+        for (i, m) in merges.iter().enumerate() {
+            ranks.entry(m.clone()).or_insert(i);
+        }
+        Self { ids, ranks }
+    }
+
+    pub(crate) fn encode(&self, s: &str, out: &mut Vec<u32>) {
+        let mut rest = s;
+        while !rest.is_empty() {
+            let (w, more) = rest.split_at(first_piece(rest));
+            rest = more;
+            let mut syms: Vec<String> = w.bytes().map(|b| printable(b).to_string()).collect();
+            while syms.len() > 1 {
+                let mut best: Option<(usize, usize)> = None;
+                for i in 0..syms.len() - 1 {
+                    let key = (syms[i].clone(), syms[i + 1].clone());
+                    if let Some(&r) = self.ranks.get(&key) {
+                        if best.is_none_or(|(b, _)| r < b) {
+                            best = Some((r, i));
+                        }
+                    }
+                }
+                let Some((_, at)) = best else { break };
+                let right = syms.remove(at + 1);
+                syms[at].push_str(&right);
+            }
+            out.extend(syms.iter().filter_map(|s| self.ids.get(s).copied()));
         }
     }
 }

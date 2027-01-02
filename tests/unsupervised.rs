@@ -46,6 +46,10 @@ fn dist(a: &[f64], b: &[f64], m: Distance) -> f64 {
         Distance::Manhattan => it.sum(),
         Distance::Chebyshev => it.fold(0.0, f64::max),
         Distance::Minkowski(p) => it.map(|v| v.powf(p)).sum::<f64>().powf(1.0 / p),
+        Distance::Cosine => {
+            let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+            1.0 - dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
+        }
     }
 }
 

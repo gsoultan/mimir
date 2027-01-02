@@ -44,6 +44,7 @@ pub(crate) mod normal;
 pub(crate) mod poisson;
 mod student_t;
 mod studentized_range;
+pub mod tape;
 mod uniform;
 
 pub use bernoulli::Bernoulli;

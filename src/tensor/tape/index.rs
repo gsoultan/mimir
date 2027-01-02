@@ -11,7 +11,7 @@
 
 use std::cmp::Ordering;
 
-use super::{bad, mismatch, no_dual, Op, Tape, Var};
+use super::{bad, mismatch, Op, Tape, Var};
 use crate::error::Result;
 use crate::tensor::kernels as k;
 use crate::tensor::{Float, Shape, MAX_DIMS};
@@ -584,18 +584,17 @@ impl<T: Float> Tape<T> {
 
     /// The running sums along `axis` (PyTorch's `cumsum`), added in `f64`.
     pub fn cumsum(&mut self, a: Var, axis: usize) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.check_axis(a, axis)?;
         let (outer, n, inner) = sa.split_at_axis(axis);
         let mut out = self.take_dirty(sa.numel())?;
         let x = self.data(a.0);
         for o in 0..outer {
             for i in 0..inner {
-                let mut acc = 0.0f64;
+                let mut acc = T::Wide::ZERO;
                 for j in 0..n {
                     let at = (o * n + j) * inner + i;
-                    acc += x[at].to_f64();
-                    out[at] = T::from_f64(acc);
+                    acc += x[at].wide();
+                    out[at] = T::narrow(acc);
                 }
             }
         }
@@ -606,18 +605,17 @@ impl<T: Float> Tape<T> {
     /// `ln Σ_{j ≤ i} e^{a_j}` along `axis` (PyTorch's `logcumsumexp`),
     /// without overflow.
     pub fn logcumsumexp(&mut self, a: Var, axis: usize) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.check_axis(a, axis)?;
         let (outer, n, inner) = sa.split_at_axis(axis);
         let mut out = self.take_dirty(sa.numel())?;
         let x = self.data(a.0);
         for o in 0..outer {
             for i in 0..inner {
-                let mut r = f64::NEG_INFINITY;
+                let mut r = T::Wide::NEG_INFINITY;
                 for j in 0..n {
                     let at = (o * n + j) * inner + i;
-                    r = log_add(r, x[at].to_f64());
-                    out[at] = T::from_f64(r);
+                    r = log_add(r, x[at].wide());
+                    out[at] = T::narrow(r);
                 }
             }
         }
@@ -628,18 +626,19 @@ impl<T: Float> Tape<T> {
     /// The sample variance along `axis`, dividing by `n − 1` (PyTorch's
     /// `var`): NaN for one element.
     pub fn var(&mut self, a: Var, axis: usize, keepdim: bool) -> Result<Var> {
-        no_dual::<T>()?;
         let sa = self.check_axis(a, axis)?;
         let (outer, n, inner) = sa.split_at_axis(axis);
         let so = sa.with_axis(axis, keepdim.then_some(1))?;
         let mut out = self.take_dirty(outer * inner)?;
         let x = self.data(a.0);
+        let count = T::Wide::from_f64(n as f64);
         for o in 0..outer {
             for i in 0..inner {
-                let at = |j: usize| x[(o * n + j) * inner + i].to_f64();
-                let mean = (0..n).map(at).sum::<f64>() / n as f64;
-                let ss: f64 = (0..n).map(|j| (at(j) - mean) * (at(j) - mean)).sum();
-                out[o * inner + i] = T::from_f64(ss / (n as f64 - 1.0));
+                let at = |j: usize| x[(o * n + j) * inner + i].wide();
+                let mean = (0..n).map(at).sum::<T::Wide>() / count;
+                let off = (0..n).map(|j| (at(j) - mean) * (at(j) - mean));
+                let all: T::Wide = off.sum();
+                out[o * inner + i] = T::narrow(all / (count - T::Wide::ONE));
             }
         }
         let ng = self.nodes[a.0].needs_grad;
@@ -770,11 +769,11 @@ impl<T: Float> Tape<T> {
                 let mut g = self.take_dirty(so.numel())?;
                 for o in 0..outer {
                     for j in 0..inner {
-                        let mut acc = 0.0f64;
+                        let mut acc = T::Wide::ZERO;
                         for t in (0..n).rev() {
                             let at = (o * n + t) * inner + j;
-                            acc += dy[at].to_f64();
-                            g[at] = T::from_f64(acc);
+                            acc += dy[at].wide();
+                            g[at] = T::narrow(acc);
                         }
                     }
                 }
@@ -788,23 +787,23 @@ impl<T: Float> Tape<T> {
                     for j in 0..inner {
                         // S_t = Σ_{u ≥ t} dy_u e^{y_t − y_u}: every factor is
                         // at most 1, since y does not fall along the axis.
-                        let mut s = 0.0f64;
-                        let mut next = f64::NEG_INFINITY;
+                        let mut s = T::Wide::ZERO;
+                        let mut next = T::Wide::NEG_INFINITY;
                         for t in (0..n).rev() {
                             let at = (o * n + t) * inner + j;
-                            let yt = y[at].to_f64();
-                            let f = if t + 1 == n || yt == f64::NEG_INFINITY {
-                                0.0
+                            let yt = y[at].wide();
+                            let f = if t + 1 == n || yt.to_f64() == f64::NEG_INFINITY {
+                                T::Wide::ZERO
                             } else {
                                 (yt - next).exp()
                             };
-                            s = dy[at].to_f64() + f * s;
+                            s = dy[at].wide() + f * s;
                             next = yt;
-                            let xt = x[at].to_f64();
-                            g[at] = if xt == f64::NEG_INFINITY {
+                            let xt = x[at].wide();
+                            g[at] = if xt.to_f64() == f64::NEG_INFINITY {
                                 T::ZERO
                             } else {
-                                T::from_f64((xt - yt).exp() * s)
+                                T::narrow((xt - yt).exp() * s)
                             };
                         }
                     }
@@ -816,14 +815,15 @@ impl<T: Float> Tape<T> {
                 let (outer, n, inner) = sa.split_at_axis(axis);
                 let mut g = self.take_dirty(sa.numel())?;
                 let x = self.data(a);
-                let scale = 2.0 / (n as f64 - 1.0);
+                let scale = T::Wide::from_f64(2.0 / (n as f64 - 1.0));
+                let count = T::Wide::from_f64(n as f64);
                 for o in 0..outer {
                     for j in 0..inner {
                         let at = |t: usize| (o * n + t) * inner + j;
-                        let mean = (0..n).map(|t| x[at(t)].to_f64()).sum::<f64>() / n as f64;
-                        let d = dy[o * inner + j].to_f64();
+                        let sum: T::Wide = (0..n).map(|t| x[at(t)].wide()).sum();
+                        let (mean, d) = (sum / count, dy[o * inner + j].wide());
                         for t in 0..n {
-                            g[at(t)] = T::from_f64(scale * (x[at(t)].to_f64() - mean) * d);
+                            g[at(t)] = T::narrow(scale * (x[at(t)].wide() - mean) * d);
                         }
                     }
                 }
@@ -854,6 +854,7 @@ impl<T: Float> Tape<T> {
             Op::Checkpoint { f, at, n } => self.back_checkpoint(f, at, n, dy)?,
             Op::Aggregate { x, w, at, e, heads } => self.back_aggregate(x, w, at, e, heads, dy)?,
             Op::SegmentSum { v, at, e } => self.back_segment_sum(v, at, e, dy)?,
+            Op::SegmentMax { v, at, e } => self.back_segment_max([v, i], at, e, dy)?,
             op => self.back_linalg(op, i, dy)?,
         }
         Ok(())
@@ -881,16 +882,13 @@ fn for_cond(sc: &Shape, so: &Shape, mut f: impl FnMut(usize, usize)) {
 }
 
 /// `ln(eᵃ + eᵇ)` without overflow.
-fn log_add(a: f64, b: f64) -> f64 {
+fn log_add<W: Float>(a: W, b: W) -> W {
     let (hi, lo) = if a >= b || b.is_nan() { (a, b) } else { (b, a) };
-    if hi == f64::NEG_INFINITY {
-        return hi;
-    }
     if hi.is_nan() || lo.is_nan() {
-        return f64::NAN;
+        return W::from_f64(f64::NAN);
     }
-    if hi == f64::INFINITY {
-        return hi;
+    if hi.is_finite() && lo.to_f64() != f64::NEG_INFINITY {
+        return hi + (lo - hi).exp().ln_1p();
     }
-    hi + (lo - hi).exp().ln_1p()
+    hi
 }

@@ -414,3 +414,169 @@ pub fn dice<T: Float>(tape: &mut Tape<T>, p: Var, y: Var, smooth: f64) -> Result
     let r = tape.neg(r)?;
     tape.shift(r, T::ONE)
 }
+
+/// 1 where `targets` (one class for each of `n·rest` places) name the
+/// class of a place of logits `[n, c, rest...]`, else 0; and `n·rest`.
+fn class_mask<T: Float>(
+    tape: &mut Tape<T>,
+    logits: Var,
+    targets: &[usize],
+) -> Result<(Var, usize)> {
+    let dims = tape.value(logits)?.dims().to_vec();
+    let (n, c) = match dims[..] {
+        [n, c, ..] if n > 0 && c > 0 => (n, c),
+        _ => {
+            return Err(StatError::InvalidParameter(
+                "logits must be [n, classes, ...]",
+            ))
+        }
+    };
+    let rest: usize = dims[2..].iter().product();
+    if targets.len() != n * rest {
+        return Err(StatError::DimensionMismatch {
+            expected: n * rest,
+            found: targets.len(),
+        });
+    }
+    if targets.iter().any(|&t| t >= c) {
+        return Err(StatError::InvalidParameter(
+            "a target class is out of range",
+        ));
+    }
+    let mask = tape.input_fn(&dims, |i| {
+        let (row, class, at) = (i / (c * rest), i / rest % c, i % rest);
+        if targets.get(row * rest + at) == Some(&class) {
+            T::ONE
+        } else {
+            T::ZERO
+        }
+    })?;
+    Ok((mask, n * rest))
+}
+
+/// The focal loss of Lin et al. over classes (mimir's `Focal`): the
+/// cross-entropy of logits `[n, c, ...]` against one class for each place,
+/// `[n, ...]`, scaled by `(1 − p)^γ`, `p` the chance of the right class, so
+/// that what a model already gets right counts less. `gamma` 0 is the
+/// cross-entropy; 2 is usual.
+pub fn focal_classes<T: Float>(
+    tape: &mut Tape<T>,
+    logits: Var,
+    targets: &[usize],
+    gamma: f64,
+) -> Result<Var> {
+    if !(gamma >= 0.0 && gamma.is_finite()) {
+        return Err(StatError::InvalidParameter("gamma must be >= 0"));
+    }
+    let (mask, places) = class_mask(tape, logits, targets)?;
+    let lp = tape.log_softmax(logits, 1)?;
+    let right = tape.mul(lp, mask)?;
+    let logp = tape.sum(right, 1, false)?;
+    let l = if gamma == 0.0 {
+        logp
+    } else {
+        let p = tape.exp(logp)?;
+        let q = tape.neg(p)?;
+        let q = tape.shift(q, T::ONE)?;
+        let w = tape.powf(q, T::from_f64(gamma))?;
+        tape.mul(w, logp)?
+    };
+    let s = tape.sum_all(l)?;
+    #[allow(clippy::cast_precision_loss)]
+    tape.scale(s, T::from_f64(-1.0 / places as f64))
+}
+
+/// 1 less the Dice coefficient of segmentation logits `[n, c, ...]` and one
+/// class for each place, `[n, ...]`, averaged over classes (mimir's
+/// `Dice`): the overlap of each class's area as the softmax gives it and
+/// as it is, which U-Net and its kind learn from. A class in neither
+/// overlaps fully.
+pub fn dice_classes<T: Float>(tape: &mut Tape<T>, logits: Var, targets: &[usize]) -> Result<Var> {
+    let (mask, _) = class_mask(tape, logits, targets)?;
+    let dims = tape.value(logits)?.dims().to_vec();
+    let (n, c, rest) = (dims[0], dims[1], dims[2..].iter().product::<usize>());
+    let p = tape.softmax(logits, 1)?;
+    let p = tape.reshape(p, &[n, c, rest])?;
+    let t = tape.reshape(mask, &[n, c, rest])?;
+    let per = |tape: &mut Tape<T>, x: Var| -> Result<Var> {
+        let x = tape.sum(x, 2, false)?;
+        tape.sum(x, 0, false)
+    };
+    let pt = tape.mul(p, t)?;
+    let inter = per(tape, pt)?;
+    let sp = per(tape, p)?;
+    let st = per(tape, t)?;
+    let num = tape.scale(inter, T::from_f64(2.0))?;
+    let num = tape.shift(num, T::ONE)?;
+    let den = tape.add(sp, st)?;
+    let den = tape.shift(den, T::ONE)?;
+    let r = tape.div(num, den)?;
+    let m = tape.mean_all(r)?;
+    let m = tape.neg(m)?;
+    tape.shift(m, T::ONE)
+}
+
+/// 1 less the Dice coefficient of mask logits and masks of 0 and 1 of the
+/// same shape (mimir's `BinaryDice`): [`dice`] of their sigmoid, smoothed
+/// by 1.
+pub fn dice_with_logits<T: Float>(tape: &mut Tape<T>, logits: Var, y: Var) -> Result<Var> {
+    let p = tape.sigmoid(logits)?;
+    dice(tape, p, y, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value(tape: &Tape<f64>, v: Result<Var>) -> f64 {
+        match v.and_then(|v| tape.value(v).map(|t| t.data()[0])) {
+            Ok(v) => v,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[test]
+    fn focal_over_classes_is_cross_entropy_at_gamma_zero() {
+        let mut tape = Tape::<f64>::new();
+        let data = [1.0, -0.5, 0.2, 0.3, 0.9, -1.2];
+        let x = tape
+            .input_slice(&[2, 3], &data)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let ce = tape.cross_entropy(x, &[2, 1]);
+        let ce = value(&tape, ce);
+        let f = focal_classes(&mut tape, x, &[2, 1], 0.0);
+        assert!((value(&tape, f) - ce).abs() < 1e-12);
+        // With γ = 2 each row counts (1 − p)² of its part.
+        let f = focal_classes(&mut tape, x, &[2, 1], 2.0);
+        let mut want = 0.0;
+        for (row, &k) in data.chunks(3).zip(&[2usize, 1]) {
+            let z: f64 = row.iter().map(|v| v.exp()).sum();
+            let p = row[k].exp() / z;
+            want -= (1.0 - p).powi(2) * p.ln() / 2.0;
+        }
+        assert!((value(&tape, f) - want).abs() < 1e-12);
+    }
+
+    #[test]
+    fn dice_over_classes_counts_each_class_alike() {
+        let mut tape = Tape::<f64>::new();
+        // Two pictures of two places, three classes; logits that are sure.
+        let mut data = vec![-20.0; 12];
+        let targets = [0, 1, 1, 1];
+        for (at, &k) in targets.iter().enumerate() {
+            let (n, r) = (at / 2, at % 2);
+            data[n * 6 + k * 2 + r] = 20.0;
+        }
+        let x = tape
+            .input_slice(&[2, 3, 2], &data)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let d = dice_classes(&mut tape, x, &targets);
+        assert!(value(&tape, d).abs() < 1e-6);
+        // Each place wrong: class 2 is in neither and overlaps fully.
+        let wrong = [1, 0, 0, 0];
+        let d = dice_classes(&mut tape, x, &wrong);
+        let want = 1.0 - (1.0 / 5.0 + 1.0 / 5.0 + 1.0) / 3.0;
+        assert!((value(&tape, d) - want).abs() < 1e-6, "{}", value(&tape, d));
+        assert!(dice_classes(&mut tape, x, &[0, 1, 3, 0]).is_err());
+    }
+}

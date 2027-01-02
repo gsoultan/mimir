@@ -190,6 +190,27 @@ pub fn device_clock(device: Device) -> Option<String> {
     all.iter().find(|d| d.0 == device)?.1.clock()
 }
 
+/// Every device this system has, the processor first (mimir's `Devices`):
+/// each NVIDIA and AMD GPU that opens, by number, then a Mac's GPU. A
+/// device found is kept open.
+#[must_use]
+pub fn devices() -> Vec<Device> {
+    let mut all = vec![Device::Cpu];
+    let kinds: [fn(usize) -> Device; 2] = [Device::Cuda, Device::Rocm];
+    for kind in kinds {
+        for n in 0..64 {
+            if opened(kind(n)).is_err() {
+                break;
+            }
+            all.push(kind(n));
+        }
+    }
+    if opened(Device::Metal).is_ok() {
+        all.push(Device::Metal);
+    }
+    all
+}
+
 /// The backend for the default device.
 pub(super) fn default() -> Back {
     match &*DEFAULT.read().unwrap_or_else(PoisonError::into_inner) {

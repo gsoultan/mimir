@@ -4,7 +4,8 @@
 //! [`fit`](Trainer::fit) runs the epochs: it can evaluate after each, save
 //! and resume checkpoints, stop early, split batches that do not fit in
 //! memory, scale the loss, and share batches between replicas. A step
-//! allocates nothing once the buffers are there.
+//! allocates nothing once the buffers are there. [`Sharded`] trains over
+//! several devices.
 //!
 //! ```
 //! use ferrostat::data::{Synthetic, Stream};
@@ -33,8 +34,10 @@
 
 mod checkpoint;
 mod parallel;
+mod sharded;
 
 pub use parallel::Replica;
+pub use sharded::{Divisible, Layouts, Sharded};
 
 use crate::data::{Batch, Dataset, Targets};
 use crate::error::{Result, StatError};

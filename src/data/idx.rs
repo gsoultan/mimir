@@ -53,7 +53,7 @@ pub fn read_idx(path: impl AsRef<Path>) -> Result<(Vec<usize>, Vec<u8>)> {
 /// or without. Returns those to train with and those to test with: images
 /// `[n, 1, 28, 28]` in `[0, 1]`, and the digits.
 ///
-/// The files are at <https://ossci-datasets.s3.amazonaws.com/mnist/>.
+/// [`download_mnist`](super::download_mnist) puts them there.
 ///
 /// # Errors
 ///

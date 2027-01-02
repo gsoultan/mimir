@@ -13,6 +13,7 @@
 
 use super::gemm64::{axpy, axpys, dot, dots, fma, mul, simd, Block, Loop, View};
 use crate::error::{Result, StatError};
+use crate::tensor::Float;
 use std::cell::Cell;
 
 fn singular() -> StatError {
@@ -90,11 +91,11 @@ fn with(
 /// Calls `f(i, w, par)` with the `per` elements of `w` that belong to
 /// matrix `i`, for matrices that take `work` operations each: as many as
 /// there are threads share them, and fewer have the threads one by one.
-pub(crate) fn matrices(
-    w: &mut [f64],
+pub(crate) fn matrices<W: Send>(
+    w: &mut [W],
     per: usize,
     work: usize,
-    f: impl Fn(usize, &mut [f64], bool) + Sync,
+    f: impl Fn(usize, &mut [W], bool) + Sync,
 ) {
     let per = per.max(1);
     if w.len() / per < looma::current_num_threads() {
@@ -318,8 +319,8 @@ impl Loop for LuPanel<'_> {
 }
 
 /// The product of `U`'s diagonal.
-pub(crate) fn lu_diag_product(lu: &[f64], n: usize) -> f64 {
-    (0..n).map(|i| lu[i * n + i]).product()
+pub(crate) fn lu_diag_product<W: Float>(lu: &[W], n: usize) -> W {
+    (0..n).fold(W::ONE, |p, i| p * lu[i * n + i])
 }
 
 fn check_diag(a: &[f64], n: usize) -> Result<()> {
@@ -1517,14 +1518,14 @@ fn ql(d: &mut [f64], e: &mut [f64], vt: &mut [f64], kept: &mut Sweeps<'_>, par: 
 
 /// Flips `row` unless its first element at least half its largest in
 /// magnitude is positive. Returns whether it flipped.
-pub(crate) fn lead_positive_row(row: &mut [f64]) -> bool {
-    let big = row.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+pub(crate) fn lead_positive_row<W: Float>(row: &mut [W]) -> bool {
+    let big = row.iter().fold(W::ZERO, |m, x| m.max(x.abs()));
     let lead = row
         .iter()
         .copied()
-        .find(|x| x.abs() >= big / 2.0)
-        .unwrap_or(0.0);
-    if lead < 0.0 {
+        .find(|x| x.abs() >= big / W::from_f64(2.0))
+        .unwrap_or(W::ZERO);
+    if lead < W::ZERO {
         row.iter_mut().for_each(|x| *x = -*x);
         return true;
     }

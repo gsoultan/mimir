@@ -2,7 +2,7 @@
 
 use super::load::{is_float, range, storage, Kind, Mode, Op, Program, Start};
 use super::{bad, Model};
-use crate::engine::{DType, Dims, EOp, Engine, Lazy, Mark, Tape, MAX_RANK};
+use crate::engine::{DType, Dims, EOp, Engine, Lazy, Mark, Mesh, Tape, MAX_RANK};
 use crate::error::{Result, StatError};
 use mim::DType as Type;
 use std::ops::Range;
@@ -24,7 +24,7 @@ pub enum Feed<'a> {
 }
 
 impl Feed<'_> {
-    fn shape(&self) -> &[usize] {
+    pub(crate) fn shape(&self) -> &[usize] {
         match self {
             Feed::Floats(_, s) | Feed::Ints(_, s) => s,
         }
@@ -385,6 +385,55 @@ impl Session {
     /// has another length.
     pub fn ints(&self, name: &str, out: &mut [i32]) -> Result<()> {
         self.g.read_i32(self.output(name)?, out)
+    }
+}
+
+impl Model {
+    /// Lays the graph, without running it, on the devices of `mesh`, for the
+    /// inputs `ins`, and gives its outputs. `known` tells where the weight of
+    /// a name lies already; others are read from the file.
+    pub(crate) fn lay(
+        &self,
+        mesh: &mut Mesh,
+        ins: &[Lazy],
+        known: &mut dyn FnMut(&str) -> Option<Lazy>,
+    ) -> Result<Vec<Lazy>> {
+        let p = self.0.program.as_ref().ok_or(NO_GRAPH)?;
+        let main = &p.bodies[0];
+        if main.branches || !p.updates.is_empty() {
+            return Err(StatError::Unsupported("branches and variables on a mesh"));
+        }
+        let f = self.file()?;
+        let g = f.graph().map_err(super::file_error)?;
+        let mut env = vec![None; p.values.len()];
+        for ((v, to), info) in p.values.iter().zip(&mut env).zip(g.values()) {
+            if let Start::Tensor(t) = &v.start {
+                let name = f.tensor_at(info.tensor as usize);
+                *to = Some(match name.and_then(|t| known(t.name)) {
+                    Some(t) => t,
+                    None => mesh.mapped(&t.map, t.at, t.dtype, &t.shape)?,
+                });
+            }
+        }
+        let mut syms = vec![-1; p.bounds.len()];
+        for (&v, &t) in p.values_of(&main.ins).iter().zip(ins) {
+            bind(p, &mut syms, v, mesh.graph().shape(t)?.as_slice())?;
+            env[v as usize] = Some(t);
+        }
+        let g = mesh.graph();
+        let mut b = Build {
+            p,
+            none: g.scalar(0.0)?,
+            g,
+            env: &mut env,
+            syms: &mut syms,
+            limit: VALUE_BYTES,
+        };
+        b.ops(&main.ops)?;
+        p.values_of(&main.outs)
+            .iter()
+            .map(|&v| b.value(v))
+            .collect()
     }
 }
 

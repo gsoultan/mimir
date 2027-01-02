@@ -76,7 +76,7 @@ mod moments;
 mod naive_bayes;
 pub(crate) mod par;
 mod pca;
-mod saved;
+pub(crate) mod saved;
 mod svm;
 mod table;
 mod tcp;

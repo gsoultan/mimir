@@ -63,6 +63,15 @@ pub(crate) fn update_all<T: Float>(d: &mut [T], f: impl Fn(T) -> T + Sync) {
     });
 }
 
+/// The elements of a channel: the first `len` of every `apart` of `x`.
+pub(crate) fn channel<T: Float>(
+    x: &[T],
+    len: usize,
+    apart: usize,
+) -> impl Iterator<Item = T> + Clone + '_ {
+    x.chunks(apart.max(1)).flat_map(move |p| &p[..len]).copied()
+}
+
 /// Makes the gradients 0 that are so small that their products with weights
 /// and inputs may not be normal numbers, below 2⁻¹⁰⁰ for `f32`. Examples a
 /// network is sure of have such gradients. They teach it nothing, but x86
