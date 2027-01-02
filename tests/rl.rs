@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Reinforcement learning: environment physics against Gymnasium's
-//! equations, agents that learn (mimir's tests), and offline learning
+//! equations, agents that learn (Go mimir's tests), and offline learning
 //! whose estimate is checked against simulating the policy it learned.
 
 #![allow(
@@ -10,8 +24,8 @@
     clippy::cast_possible_wrap
 )]
 
-use ferrostat::random::Rng;
-use ferrostat::rl::{
+use mimir::random::Rng;
+use mimir::rl::{
     evaluate, fitted_q, record, train_dqn, train_ppo, CartPole, Chain, DqnConfig, Env, Log,
     OfflineConfig, Policy, Ppo, PpoConfig, Step,
 };
@@ -172,7 +186,7 @@ fn dqn_walks_the_chain() {
 
 /// A year of months of a customer: a discount sells more now but makes
 /// them unhappier, a call costs now but makes them happier, and a happier
-/// customer spends more; one unhappier than unhappy leaves (mimir's test).
+/// customer spends more; one unhappier than unhappy leaves (Go mimir's test).
 struct Customers {
     mood: usize,
     month: usize,
@@ -250,7 +264,7 @@ impl Env for Customers {
 }
 
 /// The best action 9 times in 10, a random one otherwise.
-struct Mixed<'a>(&'a mut ferrostat::rl::Q, Rng);
+struct Mixed<'a>(&'a mut mimir::rl::Q, Rng);
 
 impl Policy for Mixed<'_> {
     fn act(&mut self, obs: &[f32]) -> usize {

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! CLIP, read from `.mim` files: pictures and texts in one space.
 
 use super::image::{Eye, Image};
@@ -323,15 +337,15 @@ struct Buffers {
 /// where the text describes the picture. It finds pictures by words, and
 /// sorts them into classes that are given as texts.
 ///
-/// mimir's `mim-import` writes such files from Hugging Face checkpoints.
+/// Go mimir's `mim-import` writes such files from Hugging Face checkpoints.
 /// Pictures are prepared to the bit as Hugging Face with Pillow 11 prepares
 /// them. Once it has run with as many pictures and texts of such lengths,
 /// it allocates nothing.
 ///
 /// ```no_run
-/// use ferrostat::vision::{Clip, Image};
+/// use mimir::vision::{Clip, Image};
 ///
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// # let (rgb, width, height) = (vec![0u8; 3 * 640 * 480], 640, 480);
 /// let mut m = Clip::open("clip-vit-base-patch32.mim")?;
 /// let picture = m.embed_images(&[Image::new(&rgb, width, height)?])?;

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The Shapiro–Wilk test for normality.
 
 use super::{clamp_p, norm_sf, sort, Scratch, StackScratch, Workspace};
@@ -28,7 +42,7 @@ pub struct Shapiro {
 /// up to 512 values live on the stack, see [`shapiro_with`].
 ///
 /// ```
-/// use ferrostat::hypothesis::shapiro;
+/// use mimir::hypothesis::shapiro;
 ///
 /// let data = [148.0, 154.0, 158.0, 160.0, 161.0, 162.0, 166.0, 170.0, 182.0, 195.0, 236.0];
 /// let r = shapiro(&data).unwrap();

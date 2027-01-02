@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Compares distributions, KDE and the Python `statistics` equivalents
 //! against exact reference values that follow SciPy's and Python's
 //! definitions.
@@ -17,12 +31,12 @@
 mod data;
 
 use data::*;
-use ferrostat::density::{scott_bandwidth, silverman_bandwidth, Kde, Kernel};
-use ferrostat::descriptive::{
+use mimir::density::{scott_bandwidth, silverman_bandwidth, Kde, Kernel};
+use mimir::descriptive::{
     linear_regression, linear_regression_through_origin, quantile_cuts, CutMethod,
 };
-use ferrostat::distributions::*;
-use ferrostat::random::Rng;
+use mimir::distributions::*;
+use mimir::random::Rng;
 
 /// Asserts `got` matches `want` to a relative tolerance `rel`, or an
 /// absolute tolerance `abs` near zero. NaN matches NaN.
@@ -91,7 +105,7 @@ fn continuous_against_scipy() {
         let [mut mean, var, skew, kurt, ent] = case.moments;
         if case.name == "student_t" && case.params[0] <= 1.0 {
             // SciPy reports inf; the mean of t(ν <= 1) does not exist, and
-            // ferrostat says NaN.
+            // mimir says NaN.
             mean = f64::NAN;
         }
         close(&format!("{id}.mean"), d.mean(), mean, 1e-13, 1e-15);

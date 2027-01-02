@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Naive Bayes classifiers: Gaussian, multinomial and Bernoulli.
 //!
 //! Each fits in one pass over the rows and stores `O(k·d)` numbers. A class
@@ -176,8 +190,8 @@ macro_rules! impl_predict {
 /// not divide by zero.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{GaussianNb, Predict};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{GaussianNb, Predict};
 ///
 /// let x = Matrix::from_rows(&[vec![1.0], vec![1.2], vec![0.8], vec![5.0], vec![5.3], vec![4.9]]).unwrap();
 /// let m = GaussianNb::new().fit(&x, &[0, 0, 0, 1, 1, 1]).unwrap();
@@ -618,7 +632,7 @@ impl JointLogLikelihood for FittedBernoulliNb {
 impl_predict!(FittedBernoulliNb);
 
 // ---------------------------------------------------------------------------
-// Files, with the tables of mimir's `bayes`.
+// Files, with the tables of Go mimir's `bayes`.
 
 /// Writes the shape and the counts, and gives the rows and the priors.
 fn start(
@@ -644,7 +658,7 @@ struct Kept<'a> {
     k: usize,
     d: usize,
     log_prior: Vec<f64>,
-    /// 0 of mimir's files, which don't have them.
+    /// 0 of Go mimir's files, which don't have them.
     class_counts: Vec<f64>,
 }
 
@@ -683,7 +697,7 @@ fn turned(mut m: Matrix, f: impl Fn(f64) -> f64) -> Matrix {
 impl Describe for FittedGaussianNb {
     fn describe(&self, b: &mut Builder) -> Result<()> {
         let shape @ (k, d) = self.means.shape();
-        // The densities at the means go with the features, as in mimir.
+        // The densities at the means go with the features, as in Go mimir.
         let (x, prior) = start(
             b,
             "gaussian",
@@ -708,7 +722,7 @@ impl Describe for FittedGaussianNb {
     }
 }
 
-/// Of mimir's files, `class_counts` are 0.
+/// Of Go mimir's files, `class_counts` are 0.
 impl Restore for FittedGaussianNb {
     fn restore(model: &Model) -> Result<Self> {
         let Kept {
@@ -762,7 +776,7 @@ impl Describe for FittedMultinomialNb {
     }
 }
 
-/// Of mimir's files, `class_counts` are 0.
+/// Of Go mimir's files, `class_counts` are 0.
 impl Restore for FittedMultinomialNb {
     fn restore(model: &Model) -> Result<Self> {
         let Kept {
@@ -810,7 +824,7 @@ impl Describe for FittedBernoulliNb {
     }
 }
 
-/// Of mimir's files, `class_counts` are 0.
+/// Of Go mimir's files, `class_counts` are 0.
 impl Restore for FittedBernoulliNb {
     fn restore(model: &Model) -> Result<Self> {
         let Kept {

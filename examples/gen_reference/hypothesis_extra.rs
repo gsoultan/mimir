@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! `tests/reference/hypothesis_extra.rs`: rank ANOVAs (Kruskal–Wallis,
 //! Friedman), Fisher's exact test and the odds ratio, Anderson–Darling,
 //! two-way ANOVA, tests for equal variances (Bartlett, Levene, Fligner),
@@ -8,13 +22,13 @@
 //! sum exact probabilities, fitted parameters (logistic and Gumbel maximum
 //! likelihood, the conditional odds ratio and its limits) are solved to
 //! full precision, and the reference distributions come from
-//! `ferrostat::bigfloat::special`. Inputs are drawn once from ferrostat's
+//! `mimir::bigfloat::special`. Inputs are drawn once from mimir's
 //! seeded generator and written into the file, so the tables are
 //! self-contained.
 
-use ferrostat::bigfloat::special as sp;
-use ferrostat::hypothesis as h;
-use ferrostat::random::Rng;
+use mimir::bigfloat::special as sp;
+use mimir::hypothesis as h;
+use mimir::random::Rng;
 
 use crate::mp::{arr, f, fu, lit, ncdf, sum, tup, F};
 
@@ -319,7 +333,7 @@ fn ln_gumbel(w: F) -> (F, F) {
     (-e, (-(-e).exp_m1()).ln())
 }
 
-/// Logistic MLE by Newton's method from ferrostat's estimate.
+/// Logistic MLE by Newton's method from mimir's estimate.
 fn fit_logistic(y: &[f64], a0: f64, b0: f64) -> (F, F) {
     let (mut a, mut b) = (f(a0), f(b0));
     let n = fu(y.len() as u64);
@@ -345,7 +359,7 @@ fn fit_logistic(y: &[f64], a0: f64, b0: f64) -> (F, F) {
     (a, b)
 }
 
-/// Gumbel (maxima) MLE: Newton on the scale equation from ferrostat's
+/// Gumbel (maxima) MLE: Newton on the scale equation from mimir's
 /// estimate, then the closed-form location.
 fn fit_gumbel_r(y: &[f64], s0: f64) -> (F, F) {
     let ymin = y.iter().copied().fold(f64::INFINITY, f64::min);
@@ -848,7 +862,7 @@ pub struct AdjustCase {
         let r = fisher(t);
         let s = h::odds_ratio(t, h::OddsRatioKind::Sample).unwrap();
         let sci = s
-            .confidence_interval(0.95, ferrostat::Alternative::TwoSided)
+            .confidence_interval(0.95, mimir::Alternative::TwoSided)
             .unwrap();
         // The Woolf interval is a closed form; recompute it at 512 bits.
         let [[a, b], [c, d]] = r.table;

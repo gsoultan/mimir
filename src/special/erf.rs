@@ -1,9 +1,23 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The error function, its complement and their inverses.
 //!
 //! `erf` and `erfc` use the rational approximations of FreeBSD's `s_erf.c`
 //! (Sun Microsystems' fdlibm), which are accurate to below one ulp. The
 //! inverses start from piecewise polynomial fits (coefficients fitted for
-//! ferrostat against 50-digit `mpmath` values, relative error below 2e-8)
+//! mimir against 50-digit `mpmath` values, relative error below 2e-8)
 //! and finish with one Halley step on `erf`/`erfc`, or on `ln erfc` in the
 //! far tail, which brings them to within an ulp or two.
 //!
@@ -280,7 +294,7 @@ pub(crate) fn erfc_dd(x: f64, dx: f64) -> f64 {
 
 // The inverse is approximated as erfinv(y) ≈ y·p(w) with w = −ln(1 − y²)
 // (Giles' variable), using a polynomial in a scaled variable on each range.
-// Fitted for ferrostat by least squares at Chebyshev nodes against mpmath.
+// Fitted for mimir by least squares at Chebyshev nodes against mpmath.
 
 /// `w` in `[0, 6.25]`, variable `(w − 3.125) / 3.125`; rel. error < 6e-10.
 const INV_A: [f64; 13] = [

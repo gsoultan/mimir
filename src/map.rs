@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Files in memory: mapped, so that the pages of a large file of weights
 //! are read when they are used and shared between processes, or read whole.
 //!
@@ -15,11 +29,11 @@ use std::sync::Arc;
 /// A read-only file in memory. A clone is the same memory.
 ///
 /// ```
-/// use ferrostat::map::Map;
+/// use mimir::map::Map;
 ///
 /// let m = Map::from_bytes(&[0, 0, 128, 63])?;
 /// assert_eq!(m.floats(0, 1)?, &[1.0]);
-/// # Ok::<(), ferrostat::StatError>(())
+/// # Ok::<(), mimir::StatError>(())
 /// ```
 #[derive(Clone)]
 pub struct Map(Arc<Kind>);
@@ -136,7 +150,7 @@ impl Map {
     /// a multiple of 4, as those of a mapping do.
     ///
     /// ```
-    /// use ferrostat::map::Map;
+    /// use mimir::map::Map;
     /// use std::sync::Arc;
     ///
     /// let file: Arc<[u8]> = Arc::from(*b"a file");

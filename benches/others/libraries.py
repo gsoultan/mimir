@@ -1,4 +1,4 @@
-"""Trains other libraries on the tables of `examples/against_mimir.rs`.
+"""Trains other libraries on the tables of `examples/against_others.rs`.
 
     pip install numpy xgboost lightgbm catboost ydf torch tensorflow-cpu
     python libraries.py DIR [REPEATS] [LIBRARY ...]

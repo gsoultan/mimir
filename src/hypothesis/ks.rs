@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Kolmogorov–Smirnov tests.
 
 use super::kolmogorov::{kolmogn_sf, kolmogorov_sf, smirnov_sf};
@@ -40,8 +54,8 @@ pub struct KsTest {
 /// some cases; up to 512 values live on the stack.
 ///
 /// ```
-/// use ferrostat::distributions::{Continuous, Normal};
-/// use ferrostat::hypothesis::{ks_1samp, Alternative, Method};
+/// use mimir::distributions::{Continuous, Normal};
+/// use mimir::hypothesis::{ks_1samp, Alternative, Method};
 ///
 /// let z = Normal::standard();
 /// let data = [-1.2, -0.4, 0.1, 0.3, 0.9, 1.4, -0.7, 0.05];
@@ -149,7 +163,7 @@ const KS2_AUTO_EXACT: usize = 10_000;
 /// p-values; up to 512 values live on the stack.
 ///
 /// ```
-/// use ferrostat::hypothesis::{ks_2samp, Alternative, Method};
+/// use mimir::hypothesis::{ks_2samp, Alternative, Method};
 ///
 /// let x = [0.61, 0.29, 0.06, 0.59, -1.73, -0.74, 0.51, -0.56, 0.39, 1.64];
 /// let y = [2.26, 1.92, 0.94, 3.03, 1.43, 1.39, 2.55, 2.84, 1.75, 0.63];

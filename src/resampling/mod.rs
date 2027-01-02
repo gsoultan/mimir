@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Resampling: bootstrap confidence intervals, permutation tests and the
 //! jackknife, with SciPy's semantics (`scipy.stats.bootstrap` and
 //! `scipy.stats.permutation_test`).
@@ -27,7 +41,7 @@
 //!
 //! Each function has a `_par` twin (for example [`bootstrap_par`]) that
 //! spreads the resamples over the threads of any runner implementing
-//! [`Parallel`]: [`Looma`] for looma's global pool (ferrostat's one
+//! [`Parallel`]: [`Looma`] for looma's global pool (mimir's one
 //! dependency), any `looma::ThreadPool`, or [`Serial`] for the calling
 //! thread only. Each thread
 //! fills a fixed block of resamples with its own reusable scratch, so the
@@ -38,9 +52,9 @@
 //! # Example
 //!
 //! ```
-//! use ferrostat::descriptive::mean;
-//! use ferrostat::random::Rng;
-//! use ferrostat::resampling::{bootstrap, BootstrapConfig, Workspace};
+//! use mimir::descriptive::mean;
+//! use mimir::random::Rng;
+//! use mimir::resampling::{bootstrap, BootstrapConfig, Workspace};
 //!
 //! let data = [2.1, 3.4, 1.9, 5.6, 4.4, 3.3, 2.8, 4.9, 3.0, 3.7];
 //! let mut rng = Rng::seed_from_u64(7);

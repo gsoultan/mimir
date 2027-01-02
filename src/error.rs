@@ -1,8 +1,22 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The library-wide error type.
 
 use std::fmt;
 
-/// Every fallible function in ferrostat returns this error type.
+/// Every fallible function in mimir returns this error type.
 ///
 /// Library code never panics on bad input: empty data, mismatched
 /// dimensions, invalid parameters and numerical failures are all reported
@@ -24,7 +38,7 @@ pub enum StatError {
         /// Number of values supplied.
         got: usize,
     },
-    /// The input contained `NaN` (ferrostat rejects NaN instead of
+    /// The input contained `NaN` (mimir rejects NaN instead of
     /// propagating it, see the crate docs).
     NaNInput,
     /// Two inputs that must have matching sizes did not.
@@ -62,7 +76,7 @@ pub enum StatError {
     MemoryBudget,
     /// A model file is damaged. The message says how.
     BadModel(&'static str),
-    /// A model is valid but needs what ferrostat does not have: the name
+    /// A model is valid but needs what mimir does not have: the name
     /// of an operation, a type or a feature.
     Unsupported(&'static str),
     /// A [`Watcher`](crate::watch::Watcher) stopped the fit.

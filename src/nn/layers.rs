@@ -1,4 +1,18 @@
-//! More layers (mimir parity): 1-D and 3-D convolutions, the transposed
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! More layers (Go mimir parity): 1-D and 3-D convolutions, the transposed
 //! 1-D convolution, group normalization, nearest upsampling, LoRA on a
 //! linear layer, and the graph layers GCN, GraphSAGE and GAT (PyTorch
 //! Geometric's `GCNConv`, `SAGEConv` and `GATConv`) over a [`Graph`].
@@ -306,7 +320,7 @@ impl<T: Float> Module<T> for Upsample {
     }
 }
 
-/// LoRA on a linear layer (Hu et al.; mimir's and PEFT's `LoRA`): the
+/// LoRA on a linear layer (Hu et al.; Go mimir's and PEFT's `LoRA`): the
 /// base layer frozen, plus a trainable low-rank update `x·A·B·(α/r)`, `A`
 /// `[in, r]` drawn as PEFT does and `B` `[r, out]` zero, so training starts
 /// from the base model.
@@ -401,10 +415,10 @@ impl<T: Float> Module<T> for Lora {
 /// [`Lora`] on top of a quantized model (QLoRA, Dettmers et al. 2023).
 ///
 /// ```
-/// use ferrostat::nn::{Linear, Module, QuantizedLinear};
-/// use ferrostat::random::Rng;
-/// use ferrostat::tensor::{QType, Tape};
-/// # fn main() -> Result<(), ferrostat::StatError> {
+/// use mimir::nn::{Linear, Module, QuantizedLinear};
+/// use mimir::random::Rng;
+/// use mimir::tensor::{QType, Tape};
+/// # fn main() -> Result<(), mimir::StatError> {
 /// let mut rng = Rng::seed_from_u64(1);
 /// let mut tape = Tape::<f32>::new();
 /// let base = Linear::new(&mut tape, 64, 10, &mut rng)?;

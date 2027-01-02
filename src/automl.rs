@@ -1,7 +1,21 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Automatic model search: tries boosted trees, random forests, linear
 //! models, support vector machines, nearest neighbours and naive Bayes
 //! with a range of settings, scores each on rows it did not learn from,
-//! and fits the best to every row, as mimir's `automl`, AutoGluon and
+//! and fits the best to every row, as Go mimir's `automl`, AutoGluon and
 //! FLAML do for tables. Optionally blends the best few by greedy ensemble
 //! selection (Caruana et al. 2004).
 //!
@@ -10,8 +24,8 @@
 //! held-out fifth on more.
 //!
 //! ```
-//! use ferrostat::automl::{AutoMl, Family};
-//! use ferrostat::linalg::Matrix;
+//! use mimir::automl::{AutoMl, Family};
+//! use mimir::linalg::Matrix;
 //!
 //! let x = Matrix::from_rows(&(0..60).map(|i| vec![i as f64, (i % 7) as f64]).collect::<Vec<_>>()).unwrap();
 //! let y: Vec<usize> = (0..60).map(|i| usize::from(i >= 30)).collect();
@@ -461,7 +475,7 @@ impl AutoMl {
         Ok(result)
     }
 
-    /// Each family's defaults, then random settings (mimir's schedule).
+    /// Each family's defaults, then random settings (Go mimir's schedule).
     fn candidates(&self, families: &[Family], classification: bool) -> Result<Vec<Candidate>> {
         let has = |f: Family| families.contains(&f);
         let mut out = Vec::new();

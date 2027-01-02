@@ -1,8 +1,22 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Text encoders of files against what Hugging Face Transformers answers.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::text::{chance, Encoder, Pooling, Unigram};
-use ferrostat::StatError;
+use mimir::text::{chance, Encoder, Pooling, Unigram};
+use mimir::StatError;
 use std::path::PathBuf;
 
 const TEXTS: [&str; 4] = [
@@ -129,7 +143,7 @@ fn many_texts_of_all_lengths_keep_their_order() {
     }
 }
 
-/// mimir's split of a word, by every substring.
+/// Go mimir's split of a word, by every substring.
 fn slow(pieces: &[&str], scores: &[f64], w: &str) -> Vec<u32> {
     let n = w.len();
     let cost = scores.iter().fold(0.0f64, |a, &b| a.min(b)) - 10.0;
@@ -221,7 +235,7 @@ fn other_files_are_refused() {
         w.add_section(mim::SectionKind::METADATA, false, &md)
             .unwrap();
         let b = w.to_vec().unwrap();
-        Encoder::from_map(ferrostat::map::Map::from_bytes(&b).unwrap())
+        Encoder::from_map(mimir::map::Map::from_bytes(&b).unwrap())
     };
     use mim::Value::{Int, String as Text};
     assert!(with("bert.pooling_type", Int(1)).is_ok());

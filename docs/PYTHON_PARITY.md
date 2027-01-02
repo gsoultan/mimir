@@ -1,6 +1,6 @@
 # Python parity: gap analysis and roadmap
 
-ferrostat aims to give Rust applications what Python users get from
+mimir aims to give Rust applications what Python users get from
 `statistics` (the standard library module), `scipy.stats` and
 `statsmodels`, implemented natively in Rust with zero dependencies. Python
 bindings are out of scope (see `SPEC.md`); Python is used only as a test
@@ -11,7 +11,7 @@ release.
 
 ## 1. Python `statistics` module (standard library, 3.13)
 
-| Python | ferrostat | Status |
+| Python | mimir | Status |
 |---|---|---|
 | `mean`, `fmean(weights=)` | `mean`, `weighted_mean` | ✅ |
 | `geometric_mean`, `harmonic_mean` | same names | ✅ |
@@ -26,7 +26,7 @@ release.
 | `kde(data, h, kernel, cumulative=)` (all 9 kernels) | `density::Kde` | ✅ (this PR) |
 | `kde_random` | `Kde::sample` | ✅ (this PR) |
 
-After this PR, everything in Python's `statistics` module has a ferrostat
+After this PR, everything in Python's `statistics` module has a mimir
 equivalent.
 
 ## 2. `scipy.stats`
@@ -108,7 +108,7 @@ where a closed form or a short Newton solve exists.
   inverse survival function at `q = 1e-12` by up to 4e-5 relative, the
   F(1, 1) survival function near 0 by 1e-9, the binomial `logpmf` for
   `n = 5000` by 2e-12, and the Poisson entropy at `λ = 10⁴` by 4e-4
-  (its series does not converge). ferrostat matches mpmath in all of
+  (its series does not converge). mimir matches mpmath in all of
   these.
 - Known gap: the regularized incomplete gamma loses about `√a` ulps for
   very large `a` (Poisson tails at `λ = 10⁴` are good to ~1e-10, not

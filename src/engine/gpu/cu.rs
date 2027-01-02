@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! CUDA and ROCm devices, through their drivers.
 //!
 //! HIP has the functions of CUDA under other names, so that one driver
@@ -235,10 +249,10 @@ impl Cu {
         const NONE: StatError = missing("no CUDA device: its driver is not installed");
         const RTC: StatError = missing("no CUDA compiler: NVRTC of CUDA 12 is not installed");
         const { assert!(size_of::<Handle>() == 8) };
-        let lib = Library::open("FERROSTAT_CUDA", &[c"libcuda.so.1"]).ok_or(NONE)?;
+        let lib = Library::open("MIMIR_CUDA", &[c"libcuda.so.1"]).ok_or(NONE)?;
         let rt = Runtime::load(lib, false).ok_or(NONE)?;
         let dev = device(&rt, n)?;
-        let rtc = Library::open("FERROSTAT_NVRTC", &[c"libnvrtc.so.12", c"libnvrtc.so"]);
+        let rtc = Library::open("MIMIR_NVRTC", &[c"libnvrtc.so.12", c"libnvrtc.so"]);
         let rtc = rtc.and_then(|l| Compiler::load(l, false).map(|c| (l, c)));
         let (rtc_lib, rtc) = rtc.ok_or(RTC)?;
         let (mut handle, mut ctx, mut stream) = (0, null_mut(), null_mut());
@@ -289,7 +303,7 @@ impl Cu {
             wave: 32,
             half: false,
         };
-        let blas = Library::open("FERROSTAT_CUBLAS", &[c"libcublas.so.12", c"libcublas.so"]);
+        let blas = Library::open("MIMIR_CUBLAS", &[c"libcublas.so.12", c"libcublas.so"]);
         let mut me = Self::with(rt, rtc, enter, stream, lib, blas, &options, dialect)?;
         if arch >= 80 {
             let n = attribute(&me.rt, PROCESSORS, handle)?;
@@ -309,7 +323,7 @@ impl Cu {
             c"libamdhip64.so.5",
             c"libamdhip64.so",
         ];
-        let lib = Library::open("FERROSTAT_HIP", &runtime).ok_or(NONE)?;
+        let lib = Library::open("MIMIR_HIP", &runtime).ok_or(NONE)?;
         let rt = Runtime::load(lib, true).ok_or(NONE)?;
         let dev = device(&rt, n)?;
         // ROCm 5 has the compiler in the runtime.
@@ -320,7 +334,7 @@ impl Cu {
             c"libamdhip64.so.5",
             c"libamdhip64.so",
         ];
-        let rtc = Library::open("FERROSTAT_HIPRTC", &names);
+        let rtc = Library::open("MIMIR_HIPRTC", &names);
         let rtc = rtc.and_then(|l| Compiler::load(l, true)).ok_or(RTC)?;
         let mut stream = null_mut();
         // SAFETY: the types are those of `hip_runtime_api.h`.
@@ -352,7 +366,7 @@ impl Cu {
             c"libhipblas.so.0",
             c"libhipblas.so",
         ];
-        let blas = Library::open("FERROSTAT_HIPBLAS", &names);
+        let blas = Library::open("MIMIR_HIPBLAS", &names);
         Self::with(rt, rtc, enter, stream, lib, blas, &options, dialect)
     }
 
@@ -390,7 +404,7 @@ impl Cu {
             launched,
         };
         // Asked for `each`, it also tells of one launch after another.
-        let asked = std::env::var_os("FERROSTAT_CLOCK");
+        let asked = std::env::var_os("MIMIR_CLOCK");
         let each = asked.as_ref().is_some_and(|v| v == "each");
         let timed = events.filter(|_| asked.is_some());
         let options = options.iter().map(|o| CString::new(o.as_str()));

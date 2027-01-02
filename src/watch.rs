@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Watching long fits: how far they are, and stopping them.
 //!
 //! [`with`] sets a [`Watcher`] for the fits of a closure. It is told how many
@@ -6,11 +20,11 @@
 //! one.
 //!
 //! ```
-//! use ferrostat::linalg::Matrix;
-//! use ferrostat::ml::RandomForestRegressor;
-//! use ferrostat::random::Rng;
-//! use ferrostat::watch::{self, Watcher};
-//! use ferrostat::StatError;
+//! use mimir::linalg::Matrix;
+//! use mimir::ml::RandomForestRegressor;
+//! use mimir::random::Rng;
+//! use mimir::watch::{self, Watcher};
+//! use mimir::StatError;
 //! use std::sync::atomic::{AtomicUsize, Ordering};
 //! use std::sync::Arc;
 //!

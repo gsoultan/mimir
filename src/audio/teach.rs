@@ -1,4 +1,18 @@
-//! Whisper taught from scratch (mimir's `whisper.Teach`): a byte-level
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Whisper taught from scratch (Go mimir's `whisper.Teach`): a byte-level
 //! vocabulary learned from the transcripts, an encoder of sound and a
 //! decoder of words taught to write each recording's words, and a file that
 //! [`Whisper`](super::Whisper) opens as it opens one converted from Hugging
@@ -413,7 +427,7 @@ impl Trainee {
     }
 
     /// Writes the weights by the names Hugging Face's Whisper gives them,
-    /// with the metadata mimir's `mim-import` writes.
+    /// with the metadata Go mimir's `mim-import` writes.
     fn save(
         &self,
         path: &Path,
@@ -511,7 +525,7 @@ fn sinusoids(n: usize, d: usize) -> Result<Tensor<f32>> {
     Tensor::from_vec(&[n, d], v)
 }
 
-/// The metadata of a model [`teach_whisper`] builds, as mimir's
+/// The metadata of a model [`teach_whisper`] builds, as Go mimir's
 /// `mim-import` writes a converted Whisper model's.
 fn metadata(c: &WhisperConfig, tokens: &[String]) -> Metadata {
     let int = |v: usize| Value::Int(i64::try_from(v).unwrap_or(i64::MAX));
@@ -600,7 +614,7 @@ mod tests {
             lr: 3e-3,
             ..WhisperTeaching::default()
         };
-        let path = std::env::temp_dir().join("ferrostat-teach-whisper.mim");
+        let path = std::env::temp_dir().join("mimir-teach-whisper.mim");
         let mut losses = Vec::new();
         let r = teach_whisper(&path, &recs, &how, |_, _, l| {
             losses.push(l);
@@ -634,7 +648,7 @@ mod tests {
             samples: &s,
             text: "a",
         }];
-        let path = std::env::temp_dir().join("ferrostat-teach-whisper-few.mim");
+        let path = std::env::temp_dir().join("mimir-teach-whisper-few.mim");
         let r = teach_whisper(&path, &recs, &WhisperTeaching::default(), |_, _, _| true);
         assert!(matches!(r, Err(StatError::NotEnoughData { .. })));
     }

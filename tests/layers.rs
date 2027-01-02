@@ -1,4 +1,18 @@
-//! Layers added for mimir parity against PyTorch (float64): group norm,
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Layers added for Go mimir parity against PyTorch (float64): group norm,
 //! upsampling, LoRA, and the graph layers GCN, GraphSAGE and GAT as
 //! PyTorch Geometric defines them; values and gradients.
 
@@ -7,9 +21,9 @@
 #[path = "reference/layers.rs"]
 mod r;
 
-use ferrostat::nn::{GatConv, GcnConv, Graph, GroupNorm, Linear, Lora, Module, SageConv, Upsample};
-use ferrostat::random::Rng;
-use ferrostat::tensor::{Tape, Tensor, Var};
+use mimir::nn::{GatConv, GcnConv, Graph, GroupNorm, Linear, Lora, Module, SageConv, Upsample};
+use mimir::random::Rng;
+use mimir::tensor::{Tape, Tensor, Var};
 
 fn set(t: &mut Tape<f64>, v: Var, data: &[f64]) {
     let (p, _) = t.param_mut(v).unwrap();
@@ -224,13 +238,13 @@ fn lora_matches_pytorch_and_merges() {
 
 #[test]
 fn conv_layers_shapes_and_recurrent_layer_dropout() {
-    use ferrostat::nn::{Conv1dLayer, Conv3dLayer, ConvTranspose1dLayer, Recurrent};
+    use mimir::nn::{Conv1dLayer, Conv3dLayer, ConvTranspose1dLayer, Recurrent};
     let mut rng = Rng::seed_from_u64(3);
     let mut t = Tape::<f64>::new();
     let mut c1 = Conv1dLayer::new(&mut t, 2, 4, 3, &mut rng).unwrap();
     let mut ct = ConvTranspose1dLayer::new(&mut t, 4, 2, 2, 2, &mut rng).unwrap();
     let mut c3 = Conv3dLayer::new(&mut t, 2, 3, 2, &mut rng).unwrap();
-    let mut rnn = Recurrent::new(&mut t, ferrostat::nn::Cell::Lstm, 3, 5, 3, &mut rng)
+    let mut rnn = Recurrent::new(&mut t, mimir::nn::Cell::Lstm, 3, 5, 3, &mut rng)
         .unwrap()
         .with_layer_dropout(0.5, 9)
         .unwrap();

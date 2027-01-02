@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The tape's linear algebra and Fourier transforms: values and gradients
 //! against PyTorch's `torch.linalg` and `torch.fft` (float64), gradients against central differences, and
 //! singular and malformed input.
@@ -7,7 +21,7 @@
 #[path = "reference/linalg_ops.rs"]
 mod reference;
 
-use ferrostat::tensor::{Tape, Tensor, Var};
+use mimir::tensor::{Tape, Tensor, Var};
 
 /// `(A + Aᵀ)/2` over the last two dimensions.
 fn sym(t: &mut Tape<f64>, a: Var) -> Var {
@@ -162,7 +176,7 @@ fn singular_and_bad_input_are_errors_not_panics() {
 
 #[test]
 fn large_factorizations_reconstruct() {
-    use ferrostat::random::Rng;
+    use mimir::random::Rng;
     let mut rng = Rng::seed_from_u64(3);
     let (m, n) = (300, 200);
     let a = Tensor::<f64>::randn(&[m, n], &mut rng).unwrap();

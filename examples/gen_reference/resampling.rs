@@ -1,9 +1,23 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Reference values for the resampling tests: bootstrap intervals
 //! (percentile, basic and BCa, following `scipy.stats.bootstrap`) and
 //! permutation-test p-values (following `scipy.stats.permutation_test`).
 //!
 //! The bootstrap distribution is rebuilt from an independent port of
-//! ferrostat's resampling stream (xoshiro256** seeded by SplitMix64, one
+//! mimir's resampling stream (xoshiro256** seeded by SplitMix64, one
 //! stream per resample, Lemire's bounded draw), with every statistic
 //! evaluated in the same `f64` arithmetic as the test closures, exactly as
 //! the former Python oracle did. SciPy's interval *definitions* are then
@@ -13,7 +27,7 @@
 
 use crate::inputs::{RS_NORMAL, RS_PX, RS_PY, RS_SKEWED, RS_XA, RS_YA};
 use crate::mp::{arr, f, fu, lit, ncdf, F};
-use ferrostat::bigfloat::special as sp;
+use mimir::bigfloat::special as sp;
 
 /// (design or kind, statistic, x, y, seed, resamples).
 type Case = (
@@ -33,7 +47,7 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Port of `ferrostat::random::Rng`'s integer stream.
+/// Port of `mimir::random::Rng`'s integer stream.
 struct Rng([u64; 4]);
 
 impl Rng {
@@ -522,7 +536,7 @@ pub fn run() {
         let n_max: u64 = match kind {
             "two_sample" => binomial((x.len() + y.len()) as u64, x.len() as u64),
             "paired" => 1 << x.len(),
-            // SciPy permutes every sample, (n!)² arrangements; ferrostat
+            // SciPy permutes every sample, (n!)² arrangements; mimir
             // enumerates the n! distinct pairings. Both give the same exact
             // p-value.
             _ => (1..=x.len() as u64).product(),

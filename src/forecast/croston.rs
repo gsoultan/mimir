@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Intermittent demand.
 
 use super::{check_series, scale};
@@ -16,7 +30,7 @@ pub enum CrostonMethod {
 }
 
 /// Intermittent demand forecasting (series that are 0 at many steps, such
-/// as a spare part's sales), as mimir's `Croston` fits it: both methods
+/// as a spare part's sales), as Go mimir's `Croston` fits it: both methods
 /// are tuned over a 6 × 6 grid of `α, β` on their squared one-step errors,
 /// and the better one is kept (or the method given). The forecast is flat,
 /// the demand per step.

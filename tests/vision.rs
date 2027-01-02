@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Vision: torchvision's parameter counts, shapes, boxes against hand
 //! computations, GIoU against its formula and central differences, and
 //! models that learn small synthetic tasks.
@@ -10,16 +24,16 @@
     clippy::cast_possible_wrap
 )]
 
-use ferrostat::nn::optim::Optimizer;
-use ferrostat::nn::Module;
-use ferrostat::random::Rng;
-use ferrostat::tensor::{Tape, Tensor, Var};
-use ferrostat::vision::{
+use mimir::nn::optim::Optimizer;
+use mimir::nn::Module;
+use mimir::random::Rng;
+use mimir::tensor::{Tape, Tensor, Var};
+use mimir::vision::{
     average_precision, giou_loss, iou, mean_iou, nms, segment, BBox, Detection, Detector,
     MobileNetV2, Model, ResNet, TinyBackbone, UNet, VisionOptions, Vit, VitConfig,
 };
 
-fn count<T: ferrostat::tensor::Float>(tape: &Tape<T>) -> usize {
+fn count<T: mimir::tensor::Float>(tape: &Tape<T>) -> usize {
     tape.params().map(|p| tape.value(p).unwrap().numel()).sum()
 }
 
@@ -283,7 +297,7 @@ fn a_resnet_learns_to_tell_stripes_apart() {
     let mut opt = Optimizer::adam(3e-3);
     let mut yb = Vec::new();
     for _ in 0..3 {
-        let order = ferrostat::nn::shuffled(512, &mut rng);
+        let order = mimir::nn::shuffled(512, &mut rng);
         for batch in order.chunks(32) {
             t.reset();
             yb.clear();
@@ -349,7 +363,7 @@ fn a_unet_learns_to_segment() {
     let mut yb = Vec::new();
     let px = side * side;
     for _ in 0..4 {
-        let order = ferrostat::nn::shuffled(256, &mut rng);
+        let order = mimir::nn::shuffled(256, &mut rng);
         for batch in order.chunks(16) {
             t.reset();
             yb.clear();
@@ -391,7 +405,7 @@ fn a_detector_learns_to_find_squares() {
     let mut last = 0.0;
     let mut truth = Vec::new();
     for epoch in 0..8 {
-        let order = ferrostat::nn::shuffled(384, &mut rng);
+        let order = mimir::nn::shuffled(384, &mut rng);
         for batch in order.chunks(16) {
             truth.clear();
             truth.extend(batch.iter().map(|&i| boxes[i].clone()));

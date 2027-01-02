@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Fetches the files of public data sets.
 
 use crate::error::{Result, StatError};
@@ -180,7 +194,7 @@ mod tests {
 
     #[test]
     fn files_that_are_there_are_not_fetched() {
-        let dir = std::env::temp_dir().join(format!("ferrostat-mnist-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mimir-mnist-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (i, (name, _)) in MNIST.iter().enumerate() {
             let end = if i % 2 == 0 { "" } else { ".gz" };

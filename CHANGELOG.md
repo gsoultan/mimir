@@ -1,8 +1,23 @@
 # Changelog
 
-## Unreleased: everything that mimir does
+## 0.7.0: mimir is a Rust crate
 
-mimir (Go) could do some things that ferrostat could not. It now can.
+The Rust code of the crate called ferrostat replaces the Go code of mimir, in mimir's
+repository and under its name. In this file, mimir is that crate, and "Go mimir" is mimir up
+to v0.6.0, whose code stays under its tags.
+
+- `ferrostat::` becomes `mimir::`, and the variables `FERROSTAT_*` become `MIMIR_*`. A
+  program can also keep the old name: `ferrostat = { package = "mimir", git = … }`.
+- The models for tables have modules by family too, as Go mimir's packages were:
+  `mimir::tree`, `linear`, `svm`, `neighbors`, `bayes`, `cluster` and `decompose`.
+- The license is Apache-2.0, as mimir's was.
+- Go mimir's checks run for this crate: tests on Linux, ARM, macOS and Windows, a comparison
+  with the current PyTorch, a billion rows in flat memory, and benchmarks against the main
+  branch. New ones compile every GPU kernel with NVIDIA's and AMD's own compilers.
+
+## Unreleased: everything that Go mimir does
+
+Go mimir could do some things that this crate could not. It now can.
 
 - **Teaching models from scratch**, into files that the loaders open: a small language
   model of Llama's shape (`llm::teach`), Whisper (`audio::teach_whisper`), CLIP
@@ -29,10 +44,10 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   and `data::download_mnist`, which fetches with the `curl` program and checks what came.
 - **Programs to start from** in `examples/`: handwritten digits, three generators of
   pictures, a graph network, two players of the pole game, GPT-2 and Llama.
-- The 280 results of PyTorch that mimir's tests compare with are tests here too.
+- The 280 results of PyTorch that Go mimir's tests compare with are tests here too.
 - **Deep Q-learning that holds**: it adds up five rewards before it asks the network,
   its target network follows slowly, and the result is the one that played best. It
-  learns to balance the pole with 35 of 36 seeds in the same time, where mimir's
+  learns to balance the pole with 35 of 36 seeds in the same time, where Go mimir's
   settings did with 6.
 
 ## Unreleased: boosted trees train twice as fast on small tables
@@ -121,7 +136,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - A program that gives such a GPU more than it does at the time also sleeps, before
   the GPU's queue is full, for which the driver would keep the core busy.
 - `engine::device_clock` tells how long each kernel took on an NVIDIA or AMD GPU, and
-  how long the processor waited for it, if `FERROSTAT_CLOCK` is in the environment.
+  how long the processor waited for it, if `MIMIR_CLOCK` is in the environment.
 
 ## Unreleased: boosted trees with lines in every round
 
@@ -161,7 +176,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   holds at the points of a layer.
   After a batch they move the weights of all convolutions at once, in 13 kernels in
   place of a dozen for each layer.
-- With `FERROSTAT_CLOCK=each`, `engine::device_clock` also tells of the last launches
+- With `MIMIR_CLOCK=each`, `engine::device_clock` also tells of the last launches
   one by one.
 
 ## Unreleased: networks for tables take their steps on tensor cores
@@ -173,7 +188,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - Tables go to a GPU some rows at a time, so that they no longer lie in the
   processor's memory once more. There the GPU itself finds which piece of a column's
   line each number is on; the processor only moves the numbers.
-- `FERROSTAT_CLOCK` now also tells what the processor did meanwhile: how long it
+- `MIMIR_CLOCK` now also tells what the processor did meanwhile: how long it
   copied, compiled and launched, and how long it was away between two of these.
 
 ## Unreleased: pictures in files
@@ -224,7 +239,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   there were at most.
 - Numbers beyond those that were trained on now count as the farthest of them.
 - Files of networks from before open as they did. Files written now need this
-  version of ferrostat to be read back; their graphs run anywhere, as before.
+  version of mimir to be read back; their graphs run anywhere, as before.
 
 ## Unreleased: forecasts by the calendar
 
@@ -301,7 +316,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - With 1,000,000 rows of `two_classes` 50 trees of depth 12 are wrong about 5.2%
   in place of 7.2% and take 3.3 s in place of 1.2 s, for the trees that settle
   the rest; scikit-learn's take 68 s and are wrong about 8.1%.
-- `ferrostat::watch::with(watcher, || model.fit(..))` tells a `Watcher` how far a
+- `mimir::watch::with(watcher, || model.fit(..))` tells a `Watcher` how far a
   fit is, and ends it with `StatError::Stopped` when the watcher says so: boosted
   trees, forests, networks for tables and pictures, support vector machines,
   AutoML, ALS, fitted Q iteration and forecasters. It changes no result, and the
@@ -325,9 +340,9 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   CIFAR-10 lost two points.
 - `Export` and `Restore` take these networks too. The file's graph takes the
   pictures as they are and answers as the model does.
-- `benches/mimir/pictures.py` trains the same network with PyTorch and
-  TensorFlow, and `examples/pictures.rs` with ferrostat. On CIFAR-10 and a 4-core
-  Xeon ferrostat gets 94.3% right after 163 s of training, PyTorch 93.9% after
+- `benches/others/pictures.py` trains the same network with PyTorch and
+  TensorFlow, and `examples/pictures.rs` with mimir. On CIFAR-10 and a 4-core
+  Xeon mimir gets 94.3% right after 163 s of training, PyTorch 93.9% after
   315 s and TensorFlow 93.9% after 330 s, with 0.7, 1.7 and 2.1 GB of memory.
 
 ## Unreleased: boosted trees that learn less of the noise
@@ -350,7 +365,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   rounds at 0.3 err 11% to 66% less.
 - Lines take values that are far out for what they are at the ends of the middle
   98%, plus twice its width, so that a few of them don't tilt a line.
-- `benches/mimir/real.py` and `examples/real_tables.rs` download these tables and
+- `benches/others/real.py` and `examples/real_tables.rs` download these tables and
   repeat the comparison.
 
 ## Unreleased: trained models as `.mim` files
@@ -358,9 +373,9 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - `Export` writes linear and logistic regressions, decision trees, forests,
   boosted trees, the networks for tables, naive Bayes, k-NN, k-means, support
   vector machines, PCA, Gaussian mixtures and isolation forests as `.mim`
-  files (`to_mim`, `save_mim`), which ferrostat's `Model`, mimir and
+  files (`to_mim`, `save_mim`), which mimir's `Model`, Go mimir and
   mimir-server run. `Restore` reads them again as the models they were
-  (`restore`, `open_mim`), and reads those that mimir saved, but for its
+  (`restore`, `open_mim`), and reads those that Go mimir saved, but for its
   networks, its nearest neighbours by angle and its machines of three classes
   and more. Files hold 32-bit numbers, so answers agree to about five digits.
 - A file's graph asks every split of every tree, so trees answer from it far
@@ -405,7 +420,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   time, and kernel support vector machines with a quarter; these also train
   with about a fifth.
 - Growing trees allocates less than half as often.
-- `examples/cost.rs` and `benches/mimir/cost.py` and `cost.go` measure what a
+- `examples/cost.rs` and `benches/others/cost.py` and `cost.go` measure what a
   fit and its answers cost: seconds, processor time, memory and allocations.
 
 ## Unreleased: networks for rare classes
@@ -493,7 +508,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   Hugging Face safetensors checkpoint in one file or several, or an ONNX
   model made of the operators of convolutional networks.
   Quantized weights are copied as they are, so nothing is rounded. A
-  language model of a family that ferrostat runs gets a graph too, so that
+  language model of a family that mimir runs gets a graph too, so that
   both `llm::Pretrained` and `model::Model` read the file.
   `model::import_maps` takes mapped files, for ones larger than memory.
 - Logits of six small Q4_K_M models (Llama, Qwen 2 and 3, Gemma 2 and 3,
@@ -502,7 +517,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - The `mim` crate is at the commit with its importers. It still has no
   dependencies.
 
-## Unreleased: GPUs (mimir engine port, step E6)
+## Unreleased: GPUs (Go mimir engine port, step E6)
 
 - `engine::Engine::on` computes on a GPU: `Device::Cuda` and `Device::Rocm`
   on Linux, `Device::Metal` on a Mac. `engine::set_default_device` chooses
@@ -527,10 +542,10 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   memory read before it is written, and at threads that wait at different
   barriers. All kernels run on it as CUDA, as ROCm with waves of 32 and 64
   threads, and as Metal, against the CPU.
-- Not ported from mimir: recorded CUDA graphs, NCCL and direct copies from
+- Not ported from Go mimir: recorded CUDA graphs, NCCL and direct copies from
   one GPU to another (parts of a mesh move through the CPU's memory).
 
-## Unreleased: sharding over a mesh (mimir engine port, step E6)
+## Unreleased: sharding over a mesh (Go mimir engine port, step E6)
 
 - `engine::Mesh` computes one graph on several devices, after
   `jax.sharding`. Tensors are placed with a `Spec` that says which axis of
@@ -549,9 +564,9 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   the stack to add them up.
 - A training step of a GPT-2 block (256 features, 8 heads, sequences of 64,
   AdamW, 8 sequences for each device that splits the batch) on 4 cores,
-  against mimir, best of two interleaved runs:
+  against Go mimir, best of two interleaved runs:
 
-  | | ferrostat | mimir |
+  | | mimir | Go mimir |
   |---|---|---|
   | one engine | 13.6 ms | 12.6 ms |
   | mesh of one device | 13.0 ms | 12.4 ms |
@@ -560,9 +575,9 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   | tensor-parallel, 4 devices | 15 ms | 21 ms |
 
   Matrix products near the speed limit of the cores take most of a step, so
-  one engine is level with mimir; a mesh loses less on top of it.
+  one engine is level with Go mimir; a mesh loses less on top of it.
 
-## Unreleased: encoders, speech and pictures (mimir engine port, step E7)
+## Unreleased: encoders, speech and pictures (Go mimir engine port, step E7)
 
 - `text::Encoder` turns texts into embeddings for search and scores texts
   against a question, with BERT, Nomic BERT, XLM-RoBERTa and their
@@ -577,8 +592,8 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - `vision::Vlm` answers questions about pictures and reads the fields of
   documents, by joining CLIP and a language model as LLaVA does. It trains
   its projector, and LoRA pairs if asked. Its loss and gradients follow
-  mimir's, and each reads the other's files. The fields of one page share
-  the reading of the picture, which mimir repeats for each.
+  Go mimir's, and each reads the other's files. The fields of one page share
+  the reading of the picture, which Go mimir repeats for each.
 - `llm::Pretrained` takes vectors in the place of tokens' embeddings
   (`feed_vectors`, `hidden_vectors`, `loss_vectors`), and gives their
   gradient.
@@ -589,10 +604,10 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   copies, and those of 16 bits or quantized are decoded a part at a time.
 - Fixed: on CPUs without AVX2 or NEON, convolutions with windows of 3×3 and
   8 channels or more could be wrong.
-- On 4 cores (Xeon, 2.1 GHz, AVX-512) against mimir, on a machine that
+- On 4 cores (Xeon, 2.1 GHz, AVX-512) against Go mimir, on a machine that
   other programs share:
 
-  | | ferrostat | mimir |
+  | | mimir | Go mimir |
   |---|---|---|
   | embedding of a question, BERT of 33 million weights | 5 ms | 21 ms |
   | the same, 16 texts of 400 letters | 250 ms | 576 ms |
@@ -613,7 +628,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 
 - `GradientBoostingClassifier::multi_output_tree(true)`: one tree per round
   whose leaves hold a value for every class (XGBoost's
-  `multi_strategy = "multi_output_tree"`, and how mimir grows them), instead
+  `multi_strategy = "multi_output_tree"`, and how Go mimir grows them), instead
   of one tree per class. Each round reads the rows once rather than once per
   class. On 1,000,000 rows of 20 columns with 3 classes, 100 rounds of
   depth 6 train in about 6.9 s instead of 12.1 s on 4 cores, at the same
@@ -642,7 +657,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   rows put thresholds at the edges of bins, and a node's random features
   differ from before.
 - 50 trees of depth 12 on 1,000,000 rows of 20 columns take 1.6 to 2.8 s on
-  4 cores, 3 times less than before and 3.2 to 3.9 times less than mimir's.
+  4 cores, 3 times less than before and 3.2 to 3.9 times less than Go mimir's.
   Fully grown, 20 regression trees on 100,000 rows take 0.8 s, not 26 s, and
   104 MB at the peak, not 275 MB.
 
@@ -653,7 +668,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   (Panter and Dite, 1951), the others by equal counts as before. Trees of
   every kind bin so, and their fits differ from before. Over 72 generated
   tables of 300,000 rows with normal features, boosted trees' mean error is
-  10% lower than before and 18% lower than mimir's: half of it on counts, a
+  10% lower than before and 18% lower than Go mimir's: half of it on counts, a
   quarter to 40% less on heavy noise and steps, level on two of the nine
   kinds.
 - A level of a boosted tree grows in two parallel steps, however many nodes
@@ -673,10 +688,10 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   still set the leaves' values. By default 131,072 for every loss but
   squared error and quantiles, which take all rows.
 - Features are binned a block of rows at a time on all cores.
-- `examples/against_mimir.rs` and `benches/mimir` train the same models with
-  ferrostat and mimir on nine kinds of tables. With 1,000,000 rows, 20
+- `examples/against_others.rs` and `benches/others` train the same models with
+  mimir and Go mimir on nine kinds of tables. With 1,000,000 rows, 20
   columns, 100 rounds of depth 6, on 4 cores (Xeon, 2.1 GHz, AVX-512):
-  regression takes 1.4 s against mimir's 3.4 s with about the same error;
+  regression takes 1.4 s against Go mimir's 3.4 s with about the same error;
   two classes 0.6 s against 3.4 s, three classes 1.7 s (1.1 s with one tree
   for all) against 5.6 s and counts 0.8 s against 4.7 s, with lower errors,
   but for a class of 1 row in 300, where they are about the same.
@@ -684,7 +699,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   instructions, sums each pair of classes' curvature once, and on big tables
   takes the curvature from some of the rows. The gradient still takes all of
   them, down to the same tolerance, so the weights are the same. On those
-  tables two classes take 0.13 s against mimir's 0.52 s and three classes
+  tables two classes take 0.13 s against Go mimir's 0.52 s and three classes
   0.16 s (2.3 s before) against 0.78 s.
 - Random forests hold up to 48 MiB less a thread and train a little
   faster when they split on every feature. Regression forests may differ
@@ -699,7 +714,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   small image models by a few percent. Both now clear their windows
   whenever one reaches past the image on any side.
 
-## Unreleased: model files (mimir engine port, step E5)
+## Unreleased: model files (Go mimir engine port, step E5)
 
 - `model` runs `.mim` files, the format of mimir-model: all 33 operations
   and 31 composites, on every type but `f64`. A session keeps its variables,
@@ -715,22 +730,22 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   six families are within 2.1e-5 of `f64` references, which is rounding, and
   every token picked is the same; quantized, they are as near as
   llama.cpp's. Generating allocates nothing once warm.
-- An adapter of another family is refused; mimir loads it if the shapes fit.
+- An adapter of another family is refused; Go mimir loads it if the shapes fit.
 - `model::Weights` and `Model::load` save and load the parameters of a tape
   by name, all or none, and convert between widths and from quantized
   types. `turned` and `load_turned` are for the `[out, in]` matrices of
-  linear layers in files of mimir and PyTorch.
+  linear layers in files of Go mimir and PyTorch.
 - Attention reads keys and values of 16 bits, and products read weights of
   16 bits, where they lie, without widening them first.
 - A new dependency, approved by the maintainer: `mim`, the reader and writer
-  of the format, which has none of its own. It comes from git, so ferrostat
+  of the format, which has none of its own. It comes from git, so mimir
   cannot be published on crates.io before `mim` is.
 - Not yet: importing GGUF files.
-- On 4 cores (Xeon, 2.1 GHz, AVX-512) against mimir, a Llama of 90 million
+- On 4 cores (Xeon, 2.1 GHz, AVX-512) against Go mimir, a Llama of 90 million
   weights, best of 15 and the median of two to five such runs taken in
   turns on a machine that other programs share:
 
-  | | ferrostat | mimir |
+  | | mimir | Go mimir |
   |---|---|---|
   | prompt of 64 tokens, Q4_K | 31 ms | 51 ms |
   | the same, Q8_0 | 40 ms | 111 ms |
@@ -744,13 +759,13 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   One token reads every weight once, so with quantized weights the speed of
   the memory sets its time, and the two are level.
 
-## Unreleased: training and data (mimir engine port, step E4)
+## Unreleased: training and data (Go mimir engine port, step E4)
 
-- `train::Trainer`, the port of mimir's `nn.Fit`: epochs, evaluation and
+- `train::Trainer`, the port of Go mimir's `nn.Fit`: epochs, evaluation and
   metrics, learning-rate schedules, early stopping, micro-batches (fixed or
   chosen to fit a memory budget), fixed and dynamic loss scales, precise
   batch-norm statistics, callbacks, and replicas of a network that share a
-  batch on several threads. Losses follow mimir's within 2e-6 in every one
+  batch on several threads. Losses follow Go mimir's within 2e-6 in every one
   of these set-ups; replicas give the same result in any number of threads.
 - Checkpoints hold everything that training changes (parameters, optimizer,
   batch-norm averages, dropout generators, loss scale), so a resumed run
@@ -758,7 +773,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   in one step, and checked in full before anything is loaded.
 - `data`: batches from memory, CSV, Parquet and IDX files (plain, gzip,
   Snappy or Zstandard), and synthetic sets, with shuffling, normalization
-  and shards read ahead on other threads. The order of rows is mimir's, bit
+  and shards read ahead on other threads. The order of rows is Go mimir's, bit
   for bit, with any number of threads. `read_csv` reads whole tables and
   `Stats` a source's means and deviations.
 - `parquet` reads flat Parquet files, all types but INT96 and all of the
@@ -767,7 +782,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   has `unsafe` code. Compared with pyarrow on 1,500 files and with the
   reference decoders on 7,500 streams: no difference. About 120,000 damaged
   inputs: an error or a value each, no panic.
-- There is no download of MNIST as mimir has: it needs TLS, and ferrostat
+- There is no download of MNIST as Go mimir has: it needs TLS, and mimir
   has no dependency for that. `data::mnist` reads the files from a folder.
 - The tape uses the vector kernels of the engine for convolutions,
   transposed convolutions and max pooling, elementwise loops use AVX2 and
@@ -780,11 +795,11 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - `Tape::set_memory_budget` limits what a tape allocates. New error kinds:
   `Io`, `BadData` (with the shard, row and column) and `MemoryBudget`.
 - Reading batches and training steps allocate nothing after the first few.
-- On 4 cores (Xeon, 2.1 GHz, AVX-512) against mimir, means of runs taken in
+- On 4 cores (Xeon, 2.1 GHz, AVX-512) against Go mimir, means of runs taken in
   turns on a machine that other programs share, so a difference below a
   fifth means little:
 
-  | training step | ferrostat | mimir |
+  | training step | mimir | Go mimir |
   |---|---|---|
   | 4-16-2, batch 32 | 22 µs | 274 µs |
   | the same, 4 replicas | 21 µs | 1560 µs |
@@ -795,7 +810,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   | six layers up to 1024 wide, batch 512 | 28 ms | 41 ms |
   | CNN, 2 convolutions, batch 128 | 15.2 ms | 13.4 ms |
 
-  | reading | ferrostat | mimir |
+  | reading | mimir | Go mimir |
   |---|---|---|
   | batches from memory, in order, 1 and 4 threads | 11.8, 7.4 ms | 33.4, 22.5 ms |
   | the same, shuffled | 12.4 ms | 28.8 ms |
@@ -803,7 +818,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   | Parquet, plain, Snappy, Zstandard | 52, 84, 199 ms | 93, 152, 203 ms |
   | `read_csv` | 211 ms | 592 ms |
 
-## Unreleased: the CPU backend (mimir engine port, step E3)
+## Unreleased: the CPU backend (Go mimir engine port, step E3)
 
 - `ml::MlpClassifier` and `ml::MlpRegressor`: a ready-made network for
   tables (scikit-learn's `MLPClassifier` and `MLPRegressor`). Inputs are
@@ -811,7 +826,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   `patience` epochs without a lower loss, keeps the best epoch, and halves
   the learning rate on stalls under a cosine over `max_epochs`.
   Predictions write into the caller's buffer without allocating.
-- The lazy engine has the rest of mimir's operations: convolutions in one
+- The lazy engine has the rest of Go mimir's operations: convolutions in one
   to three dimensions, transposed and grouped, pooling, `unfold` and
   `fold`; `attention`; running sums, maxima and `logcumsumexp`; `sort`,
   `argsort`, `topk`; sparse patterns; FFTs; Cholesky, triangular and
@@ -820,7 +835,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   Poisson.
 - Half precision in the graph: `DType::BF16` and `DType::F16` tensors take
   two bytes an element; kernels work in `f32` and round each result, bit
-  for bit as mimir.
+  for bit as Go mimir.
 - `map::Map` maps a file into memory, and `Engine::mapped` makes tensors
   of its parts without copying them. A write gives a tensor memory of its
   own first.
@@ -832,11 +847,11 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - A repeated graph of any of these allocates nothing after its first runs.
 - `unsafe` is allowed in `tensor::{gemm, gemm64, conv, qkernel}`,
   `engine::eval` and `map`, for SIMD kernels and file mappings only.
-- On 4 cores (Xeon, 2.1 GHz, AVX-512) against mimir's assembly, medians
+- On 4 cores (Xeon, 2.1 GHz, AVX-512) against Go mimir's assembly, medians
   against means, run in turns on a machine that other programs share, so a
   difference below a fifth means little:
 
-  | | ferrostat | mimir |
+  | | mimir | Go mimir |
   |---|---|---|
   | training step, CNN, batch 128 | 15.5 ms | 14.7 ms |
   | training step, MLP 784-256-10, batch 128 | 1.4 ms | 1.2 ms |
@@ -847,12 +862,12 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   | `Q6_K` product, 1 and 64 rows | 88 µs, 1.2 ms | 126 µs, 1.6 ms |
   | Cholesky, SVD, `eigh` of 1024² | 7.4, 389, 190 ms | 10, 604, 232 ms |
 
-  Whole convolution steps are still a little behind mimir, whose kernels
+  Whole convolution steps are still a little behind Go mimir, whose kernels
   apply the bias and activation as they write a convolution.
 
-## Unreleased: the lazy engine (mimir engine port, step E2)
+## Unreleased: the lazy engine (Go mimir engine port, step E2)
 
-- `engine::Engine`: lazy tensors, the port of mimir's graph, scheduler
+- `engine::Engine`: lazy tensors, the port of Go mimir's graph, scheduler
   and reverse mode. Operations record a graph; `realize` fuses runs of
   elementwise operations into one loop, turns reshapes, transposes and
   slices into views, plans memory (reuse after the last reader, updates
@@ -867,7 +882,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   kernels for `f32` and `i32`; elementwise programs are compiled for the
   baseline CPU, AVX2 and AVX-512 and picked at run time, with the same
   bits.
-- Checked against mimir's portable kernels bit for bit: `exp2`, `log2`,
+- Checked against Go mimir's portable kernels bit for bit: `exp2`, `log2`,
   `sin`, `fmod` and `max` on 4 million inputs each, 1 million uniform and
   normal numbers each, and 16 functions with their gradients. 400 random
   graphs give the same bits fused as computed one operation at a time.
@@ -879,22 +894,22 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   step E3. The tape has all but the last.
 - On 4 cores, a training step of a 784-256-10 MLP (batch 128, AdamW)
   spends about 21 µs building, differentiating and replaying its graph,
-  small kernels included, where mimir spends 187 µs outside its kernels.
-  The whole step takes 1.7 ms against mimir's 1.0 ms: the matrix product
-  is not yet at the speed of mimir's assembly.
+  small kernels included, where Go mimir spends 187 µs outside its kernels.
+  The whole step takes 1.7 ms against Go mimir's 1.0 ms: the matrix product
+  is not yet at the speed of Go mimir's assembly.
 
-## Unreleased: half precision and quantized weights (mimir engine port, step E1)
+## Unreleased: half precision and quantized weights (Go mimir engine port, step E1)
 
 - `tensor::Bf16` and `tensor::F16`, the half-precision storage types,
   with `tensor::half::{to_bf16, from_bf16, to_f16, from_f16}` for
-  slices: values round to nearest, ties to even, as mimir's.
+  slices: values round to nearest, ties to even, as Go mimir's.
 - `tensor::quant`: ggml's block-quantized types `Q8_0`, `Q4_K` and
   `Q6_K` (`QType`), with `quantize` (ggml's reference quantizers),
   `dequantize`, `dequantize_at`, the `QMatrix` weight matrix and
   `qmatmul`, the product `x · Wᵀ` in integer arithmetic as llama.cpp
-  and mimir compute it.
-- Bit for bit the same as mimir: conversions, quantized bytes, decoded
-  values and products are checked against hashes computed by mimir's
+  and Go mimir compute it.
+- Bit for bit the same as Go mimir: conversions, quantized bytes, decoded
+  values and products are checked against hashes computed by Go mimir's
   own Go code (37 cases, plus 4 million conversions).
 - AVX2 kernels for single rows and AVX-512 VNNI kernels for tiles of
   sixteen rows, chosen at run time, with a portable fallback; every
@@ -903,12 +918,12 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   SIMD vectors from fixed-size array references and calling the kernels
   after the CPU check. The crate root now denies `unsafe` instead of
   forbidding it, so that such modules can opt in one by one.
-- On 4 cores against mimir's assembly (2048 × 2048 weights): a 64-row
-  Q8_0 product takes 2.6 ms (mimir 3.6 ms), Q4_K 1.4 ms (mimir 1.0 ms),
-  Q6_K 1.7 ms (mimir 1.2 ms); a single row takes 154, 95 and 106 µs
-  (mimir 113, 78 and 121 µs). No call allocates after the first.
+- On 4 cores against Go mimir's assembly (2048 × 2048 weights): a 64-row
+  Q8_0 product takes 2.6 ms (Go mimir 3.6 ms), Q4_K 1.4 ms (Go mimir 1.0 ms),
+  Q6_K 1.7 ms (Go mimir 1.2 ms); a single row takes 154, 95 and 106 µs
+  (Go mimir 113, 78 and 121 µs). No call allocates after the first.
 
-## Unreleased: more layers and graph networks (mimir parity, step 2d)
+## Unreleased: more layers and graph networks (Go mimir parity, step 2d)
 
 - `nn::Conv1dLayer`, `ConvTranspose1dLayer` and `Conv3dLayer`.
 - `nn::GroupNorm` (with or without an affine part) and `nn::Upsample`
@@ -927,7 +942,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   to 1e−12. A GCN plus GAT training step on 100k nodes and 1M edges
   takes 350 ms and allocates nothing after the first.
 
-## Unreleased: derivative and function transforms (mimir parity, step 2c)
+## Unreleased: derivative and function transforms (Go mimir parity, step 2c)
 
 - `tensor::Dual`, a dual number that is a `Float`: a `Tape<Dual<F>>`
   runs every operation with tangents, giving forward mode and, through
@@ -942,20 +957,20 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   `clear_grads` and `requires_grad`.
 - `Tape::checkpoint`: runs a function on a scratch tape and again for
   the gradient, keeping only its output (`torch.utils.checkpoint`).
-- `Tape::vmap` and `Tape::scan` (forward or reverse), mimir's `VMap` and
+- `Tape::vmap` and `Tape::scan` (forward or reverse), Go mimir's `VMap` and
   `Scan`, with gradients through every step.
 - Jacobian, JVP, VJP, Hessian and HVP match PyTorch 2.16 to 1e−12;
   checkpointed, mapped and scanned training steps allocate nothing after
   the first.
 
-## Unreleased: linear algebra and Fourier transforms on the tape (mimir parity, step 2b)
+## Unreleased: linear algebra and Fourier transforms on the tape (Go mimir parity, step 2b)
 
 - Batched linear algebra with gradients, as `torch.linalg`: `solve`
   (broadcasting, vector right-hand sides), `triangular_solve`, `cholesky`,
   `inv`, `det`, `slogdet`, `qr` (LAPACK's signs), `eigh` and `svd`
   (reduced). Factorizations run in `f64` whatever the element type, one
   matrix per thread: Householder QR, tridiagonal QL for `eigh` and
-  Golub–Kahan for `svd`. Eigenvectors and singular vectors follow mimir's
+  Golub–Kahan for `svd`. Eigenvectors and singular vectors follow Go mimir's
   sign rule (the first element at least half the largest is positive).
 - Singular, non-square, not positive definite and non-finite input is an
   error or NaN, never a panic or a hang.
@@ -968,7 +983,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   of 16 matrices of 128 × 128 solves, takes `eigh` and `svd` forward and
   backward in 72 ms.
 
-## Unreleased: more tensor operations (mimir parity, step 2a)
+## Unreleased: more tensor operations (Go mimir parity, step 2a)
 
 - Indexing on the tape: `gather`, `scatter`, `scatter_add`, `slice`,
   `slice_scatter`, `pad`, `flip`, `unfold`, `stack`, `split`, `squeeze`,
@@ -992,7 +1007,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - Every value and gradient matches PyTorch 2.16 in `f64` to 1e−12, and a
   training step through all of them allocates nothing after the first.
 
-## Unreleased: missing values, categories and XGBoost models in trees (mimir parity)
+## Unreleased: missing values, categories and XGBoost models in trees (Go mimir parity)
 
 - Trees, forests and boosting read NaN as a missing value: each split
   sends missing values to the side that suits the training rows best (a
@@ -1016,7 +1031,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   matching booster; parameters that would change the model are refused.
 - `GradientBoostingClassifier::n_classes` and `n_rounds` setters.
 
-## Unreleased: models fit on shares of the rows (mimir PRs 60 and 61)
+## Unreleased: models fit on shares of the rows (Go mimir PRs 60 and 61)
 
 - `GradientBoostingRegressor::fit_shared` and
   `GradientBoostingClassifier::fit_shared`: several processes boost one
@@ -1076,7 +1091,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 
 - `rl`: an `Env` trait that writes observations into the caller's buffer,
   `Policy`, `evaluate`, Gymnasium's CartPole-v1 (checked step by step
-  against its equations) and mimir's Chain.
+  against its equations) and Go mimir's Chain.
 - `Ppo` / `train_ppo`: PPO with GAE, clipped surrogate, value loss,
   optional entropy bonus and Stable Baselines3's defaults; balances
   CartPole (≥ 300 of 500 steps) after 40 000 steps.
@@ -1086,7 +1101,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - Offline: `Log`, `Episode`, `record`, `Log::split`, `fitted_q`
   (fitted Q-iteration on boosted trees with batch-constrained support) and
   `Q::estimate` (weighted doubly robust off-policy evaluation with fitted
-  Q evaluation and a bootstrap range); on mimir's customer simulation the
+  Q evaluation and a bootstrap range); on Go mimir's customer simulation the
   estimate lands within 4% of the simulated truth.
 - Agents act and train without allocating per step.
 
@@ -1099,12 +1114,12 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 - `audio::Clip`: WAV reading (8/16/24/32-bit integer, 32/64-bit float,
   extensible headers, multi-channel averaged; byte-identical to scipy's
   files, and fuzzed: malformed files give errors), 16-bit writing,
-  band-limited resampling (mimir's windowed sinc, parallel, trig by
+  band-limited resampling (Go mimir's windowed sinc, parallel, trig by
   rotation: 10 s at 44.1 kHz to 16 kHz in 19 ms) and centred fitting.
 - `Spectrogram`, `filterbank`, `MelSpectrogram` and `Mfcc` matching numpy
   re-implementations of torchaudio to 1e-9 (filters to 1e-13); a minute
   of 16 kHz audio becomes log mels in 11 ms.
-- `AudioClassifier`: mimir's four-block CNN on per-clip normalized log
+- `AudioClassifier`: Go mimir's four-block CNN on per-clip normalized log
   mels (4 691 274 parameters at width 1) with head replacement.
 - Everything above allocates nothing once warm, training steps included.
 
@@ -1117,7 +1132,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   ligatures, Hangul, emoji, controls, over-long words). It streams with no
   allocation once warm: 10 000 texts in 12.9 ms on one core, 3.2 ms with
   `encode_batch` on four.
-- `text::build_vocab` (mimir's `BuildVocab`) and `text::Bert`: word,
+- `text::build_vocab` (Go mimir's `BuildVocab`) and `text::Bert`: word,
   position and segment embeddings, post-norm GELU encoder layers with
   padding masked from attention, a tanh pooler and a classifier head;
   `BertConfig::{BASE, MINI, TINY}` (BERT-base: 109 482 240 parameters).
@@ -1157,7 +1172,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
   Adagrad, Adadelta, Adamax, NAdam, RAdam and Lion, with weight decay and
   global-norm gradient clipping, matching PyTorch's update rules to 1e-12
   over 30 steps; large parameters update on all cores. Schedules: step
-  decay, cosine, warm-up, exponential, polynomial, one-cycle (mimir's
+  decay, cosine, warm-up, exponential, polynomial, one-cycle (Go mimir's
   formulas).
 - `nn::checkpoint`: save and load parameters; every header field is
   checked against the network before any value is read.
@@ -1205,10 +1220,10 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 ## Unreleased: forecasting (phase 5)
 
 - `forecast::HoltWinters`: damped-trend smoothing with an additive
-  season. Its tuning reaches an SSE no worse than mimir's on the same
+  season. Its tuning reaches an SSE no worse than Go mimir's on the same
   series.
 - `forecast::Croston`: SBA and TSB intermittent-demand forecasts,
-  matching mimir's method and parameters.
+  matching Go mimir's method and parameters.
 - `forecast::GlobalForecaster`: one boosted model over many series, with
   lags, season and known-ahead inputs, early stopping, and
   allocation-free recursive forecasts.
@@ -1306,7 +1321,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 
 ### Dependency and toolchain
 
-- ferrostat now depends on [looma](https://crates.io/crates/looma) 0.2 (the
+- mimir now depends on [looma](https://crates.io/crates/looma) 0.2 (the
   one approved dependency) for multi-core loops, which raises the minimum
   Rust version to 1.100.
 
@@ -1373,7 +1388,7 @@ mimir (Go) could do some things that ferrostat could not. It now can.
 
 ### Arbitrary precision (`bigfloat` feature, off by default, pure std)
 
-- `ferrostat::bigfloat::BigFloat<L>` (aliases `F128`, `F256`, `F512`,
+- `mimir::bigfloat::BigFloat<L>` (aliases `F128`, `F256`, `F512`,
   `F1024`): a stack-only, `Copy` binary float with a `64·L`-bit
   significand. `+ − × ÷` and `f64` conversions are correctly rounded;
   `sqrt`, `exp`, `ln`, `pow`, trigonometric and hyperbolic functions,
@@ -1427,7 +1442,7 @@ costs 1.5× at n = 100 (2.7× at n = 10) for the refinement.
   p-values).
 - Null distributions `kolmogorov_smirnov_sf` (SciPy's `kstwo`),
   `smirnov_sf` (`ksone`) and `kolmogorov_sf` (`kstwobign`).
-- `ferrostat::Alternative` (two-sided, less, greater), shared with
+- `mimir::Alternative` (two-sided, less, greater), shared with
   resampling.
 - t-tests, ANOVA and `chisquare` never allocate. Rank, KS, Shapiro–Wilk
   and contingency tests use stack scratch up to 512 values and have
@@ -1451,7 +1466,7 @@ costs 1.5× at n = 100 (2.7× at n = 10) for the refinement.
   - `jackknife`: bias and standard error.
   - `Workspace`: reusable buffers; once sized, no call allocates.
   - `_par` twins of every bootstrap and random permutation test, run on any
-    thread pool through the `Parallel` trait (ferrostat ships only the
+    thread pool through the `Parallel` trait (mimir ships only the
     single-threaded `Serial`). Results are bit-identical to the serial
     functions at any thread count, and warmed-up calls never allocate.
 - `Rng::stream(key, index)`: an independent generator per numbered task.

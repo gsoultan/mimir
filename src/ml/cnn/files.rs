@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Pictures in files, of which a network learns from more than fit in memory:
 //! a thread reads some ahead, mixed from all files, while it learns from others.
 
@@ -42,8 +56,8 @@ const MANY: StatError = StatError::InvalidParameter("too many pictures to count"
 /// [`open`](Self::open) is given them, and so must their classes be:
 ///
 /// ```no_run
-/// use ferrostat::ml::{ConvClassifier, PictureFiles};
-/// use ferrostat::random::Rng;
+/// use mimir::ml::{ConvClassifier, PictureFiles};
+/// use mimir::random::Rng;
 ///
 /// // Here a byte says what is on a picture.
 /// let mut y = Vec::new();
@@ -53,7 +67,7 @@ const MANY: StatError = StatError::InvalidParameter("too many pictures to count"
 /// let x = PictureFiles::open(&["photos-0", "photos-1"], [48, 48, 3])?.memory(1 << 29);
 /// let m = ConvClassifier::new().fit_files(&x, &y, &mut Rng::seed_from_u64(0))?;
 /// println!("{} classes on {} pictures", m.n_classes(), x.len());
-/// # Ok::<(), ferrostat::StatError>(())
+/// # Ok::<(), mimir::StatError>(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct PictureFiles {
@@ -493,7 +507,7 @@ impl Shelf {
         };
         let (pieces, gone) = (reader.pieces()?, Arc::clone(&reader.gone));
         std::thread::scope(|s| {
-            let builder = std::thread::Builder::new().name("ferrostat-pictures".into());
+            let builder = std::thread::Builder::new().name("mimir-pictures".into());
             builder.spawn_scoped(s, move || reader.run(pieces, &spare, &to))?;
             let mut shelf = Self {
                 halves: [None, None],
@@ -594,7 +608,7 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let d = std::env::temp_dir().join(format!("ferrostat-{name}-{}", std::process::id()));
+            let d = std::env::temp_dir().join(format!("mimir-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&d).unwrap();
             Self(d)
         }

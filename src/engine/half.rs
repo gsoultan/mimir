@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The 16-bit float types: how their elements lie in the engine's 32-bit
-//! buffers, and the conversions, which are mimir's bit for bit.
+//! buffers, and the conversions, which are Go mimir's bit for bit.
 //!
 //! Element `i` is the low half of word `i / 2` for an even `i` and the
 //! high half for an odd one, so a buffer's bytes are those of a
@@ -280,7 +294,7 @@ mod tests {
 
     use super::*;
 
-    /// mimir's `f16ToF32`.
+    /// Go mimir's `f16ToF32`.
     fn wide(h: u32) -> f32 {
         let (sign, exp, mant) = ((h & 0x8000) << 16, h >> 10 & 0x1F, h & 0x3FF);
         f32::from_bits(match (exp, mant) {
@@ -294,7 +308,7 @@ mod tests {
         })
     }
 
-    /// mimir's `f32ToF16`.
+    /// Go mimir's `f32ToF16`.
     fn near(f: f32) -> u32 {
         let half_even = |h: u32, m: u32, shift: u32| {
             let (rest, half) = (m & ((1 << shift) - 1), 1 << (shift - 1));
@@ -318,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn conversions_are_those_of_mimir() {
+    fn conversions_are_those_of_go_mimir() {
         for h in 0..=0xFFFF {
             assert_eq!(Ieee::wide(h).to_bits(), wide(h).to_bits(), "{h:x}");
             assert_eq!(Brain::wide(h).to_bits(), h << 16);

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Weights by name: files that hold no graph, for networks on a tape.
 
 use super::{file_error, Model};
@@ -50,24 +64,24 @@ struct Item<'a> {
     data: Cow<'a, [u8]>,
 }
 
-/// A `.mim` file of weights alone to be written. mimir reads such files
+/// A `.mim` file of weights alone to be written. Go mimir reads such files
 /// too, and [`Model::load`] reads them back.
 ///
 /// ```
-/// use ferrostat::model::{Model, Weights};
-/// use ferrostat::nn::Linear;
-/// use ferrostat::random::Rng;
-/// use ferrostat::tensor::Tape;
+/// use mimir::model::{Model, Weights};
+/// use mimir::nn::Linear;
+/// use mimir::random::Rng;
+/// use mimir::tensor::Tape;
 ///
 /// let mut tape: Tape<f32> = Tape::new();
 /// let net = Linear::new(&mut tape, 3, 2, &mut Rng::seed_from_u64(1))?;
 /// let names = [("weight", net.weight)];
-/// let path = std::env::temp_dir().join("ferrostat-doc-weights.mim");
+/// let path = std::env::temp_dir().join("mimir-doc-weights.mim");
 /// Weights::new().params("head.", &tape, &names)?.save(&path)?;
 ///
 /// Model::open(&path)?.load("head.", &mut tape, &names)?;
 /// # std::fs::remove_file(path)?;
-/// # Ok::<(), ferrostat::StatError>(())
+/// # Ok::<(), mimir::StatError>(())
 /// ```
 #[derive(Default)]
 pub struct Weights<'a> {
@@ -101,7 +115,7 @@ impl<'a> Weights<'a> {
     }
 
     /// Writes the matrices added from here on quantized as `to`, as
-    /// llama.cpp quantizes weights (mimir's `Quantize`), those whose rows
+    /// llama.cpp quantizes weights (Go mimir's `Quantize`), those whose rows
     /// are whole blocks of it; others as before. `Q8_0` keeps 8.5 bits of a
     /// value and answers within a few thousandths; `Q4K` 4.5 bits.
     /// [`Model::load`] decodes them; loaders of networks multiply by them
@@ -188,7 +202,7 @@ impl<'a> Weights<'a> {
         Ok(self)
     }
 
-    /// Adds matrices with their axes swapped, as mimir and PyTorch hold the
+    /// Adds matrices with their axes swapped, as Go mimir and PyTorch hold the
     /// weight of a [`Linear`](crate::nn::Linear) layer: `[out, in]`.
     ///
     /// # Errors
@@ -370,7 +384,7 @@ impl Model {
     /// Sets parameters of `tape` from the tensors of their names, each
     /// after `prefix`. Floats of another width and quantized ones are
     /// converted. Shapes have to be the same but for dimensions of 1. For
-    /// the weights of linear layers in files of mimir or PyTorch there is
+    /// the weights of linear layers in files of Go mimir or PyTorch there is
     /// [`load_turned`](Model::load_turned).
     ///
     /// Everything is checked before the first parameter changes, so that
@@ -391,7 +405,7 @@ impl Model {
     }
 
     /// As [`load`](Model::load), for matrices that the file holds with
-    /// their axes swapped, as files of mimir and PyTorch hold the weight of
+    /// their axes swapped, as files of Go mimir and PyTorch hold the weight of
     /// a [`Linear`](crate::nn::Linear) layer: `[out, in]`. A square one
     /// would load by either without an error, but only be right by one.
     ///
@@ -474,7 +488,7 @@ mod tests {
         let w = ok(tape.param(ok(Tensor::<f32>::randn(&[3, 64], &mut rng))));
         let b = ok(tape.param(ok(Tensor::<f32>::randn(&[3], &mut rng))));
         let names = [("w", w), ("b", b)];
-        let path = std::env::temp_dir().join("ferrostat-weights-q8.mim");
+        let path = std::env::temp_dir().join("mimir-weights-q8.mim");
         ok(ok(Weights::new()
             .quantize(Some(QType::Q8_0))
             .params("", &tape, &names))

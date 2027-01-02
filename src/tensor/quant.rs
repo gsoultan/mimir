@@ -1,14 +1,28 @@
-//! Block-quantized weights in ggml's layouts, as mimir stores and
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Block-quantized weights in ggml's layouts, as Go mimir stores and
 //! multiplies them: [`QType::Q8_0`], [`QType::Q4K`] and [`QType::Q6K`].
 //!
 //! - [`quantize`] encodes `f32` values as ggml's reference quantizers do
 //!   (`quantize_row_q8_0_ref`, `quantize_row_q4_K_ref`,
-//!   `quantize_row_q6_K_ref`), bit for bit with mimir.
+//!   `quantize_row_q6_K_ref`), bit for bit with Go mimir.
 //! - [`dequantize`] decodes them as ggml's `dequantize_row_*` functions.
-//! - [`qmatmul`] computes `x · Wᵀ` like llama.cpp and mimir: each row of
+//! - [`qmatmul`] computes `x · Wᵀ` like llama.cpp and Go mimir: each row of
 //!   `x` is rounded to int8 blocks, dot products of quants run in integer
 //!   arithmetic, and the scales apply once per block in a fixed order, so
-//!   results equal mimir's to the bit on every machine and thread count.
+//!   results equal Go mimir's to the bit on every machine and thread count.
 //!   It runs in parallel over rows of `W` and allocates nothing once its
 //!   [`QScratch`] has grown.
 
@@ -680,7 +694,7 @@ impl QScratch {
     }
 }
 
-/// Rounds the values of `x` to int8 blocks of `bs` at `dst` as mimir's
+/// Rounds the values of `x` to int8 blocks of `bs` at `dst` as Go mimir's
 /// `quantizeRow`: scale `amax/127`, quants rounded ties to even; K-quant
 /// blocks also store the sum of each 16 quants. A block with a NaN or an
 /// infinity gets the scale NaN.
@@ -742,7 +756,7 @@ fn quantize_row(dst: &mut [u8], x: &[f32], bs: usize, sums: bool) {
     }
 }
 
-/// `f` rounded to the nearest integer, ties to even, as mimir's
+/// `f` rounded to the nearest integer, ties to even, as Go mimir's
 /// `roundEven`, for |f| ≤ 2²²: the sum's low bits are the integer.
 #[inline]
 const fn round_even(f: f32) -> i32 {
@@ -754,7 +768,7 @@ const fn round_even(f: f32) -> i32 {
 }
 
 /// `out = x · Wᵀ`: `x` is `m × w.cols()` row-major, `out` is
-/// `m × w.rows()`. Matches mimir's `QMatMul` bit for bit.
+/// `m × w.rows()`. Matches Go mimir's `QMatMul` bit for bit.
 ///
 /// # Errors
 ///

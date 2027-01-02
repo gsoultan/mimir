@@ -1,8 +1,22 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! A session that has run once with inputs of some shapes runs again with
 //! such inputs without an allocation, on any thread.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::model::{Dim, Feed, Model};
+use mimir::model::{Dim, Feed, Model};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -96,7 +110,7 @@ fn repeated_runs_allocate_nothing() {
 
 #[test]
 fn feeding_a_language_model_allocates_nothing() {
-    use ferrostat::llm::{LoraConfig, Pretrained};
+    use mimir::llm::{LoraConfig, Pretrained};
     for name in ["llama", "qwen2", "qwen3", "gemma2", "gemma3", "phi3"] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/llm")
@@ -146,7 +160,7 @@ fn fixture(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn encoders_allocate_nothing_once_warm() {
-    use ferrostat::text::Encoder;
+    use mimir::text::Encoder;
     let texts = [
         "Where is my order?",
         "the package",
@@ -161,8 +175,8 @@ fn encoders_allocate_nothing_once_warm() {
 
 #[test]
 fn seeing_and_hearing_allocate_nothing_once_warm() {
-    use ferrostat::audio::Whisper;
-    use ferrostat::vision::{Clip, Image};
+    use mimir::audio::Whisper;
+    use mimir::vision::{Clip, Image};
     let mut m = Clip::open(fixture("vision/clip")).unwrap();
     let rgb: Vec<u8> = (0..3 * 90 * 70).map(|i| (i * 7 % 256) as u8).collect();
     let img = Image::new(&rgb, 90, 70).unwrap();
@@ -185,8 +199,8 @@ fn seeing_and_hearing_allocate_nothing_once_warm() {
 
 #[test]
 fn asking_about_a_picture_allocates_nothing_once_warm() {
-    use ferrostat::llm::Pretrained;
-    use ferrostat::vision::{Clip, Image, TextCodec, Vlm};
+    use mimir::llm::Pretrained;
+    use mimir::vision::{Clip, Image, TextCodec, Vlm};
     struct Bytes;
     impl TextCodec for Bytes {
         fn encode_into(&self, text: &str, out: &mut Vec<u32>) {
@@ -213,7 +227,7 @@ fn asking_about_a_picture_allocates_nothing_once_warm() {
 
 #[test]
 fn a_sharded_training_step_allocates_nothing() {
-    use ferrostat::engine::{Mesh, Spec};
+    use mimir::engine::{Mesh, Spec};
     for (shape, split) in [([4, 1], false), ([2, 2], true)] {
         let mut m = Mesh::new(&shape, &["data", "model"]).unwrap();
         let data = Spec::over(&["data"]);
@@ -251,9 +265,9 @@ fn a_sharded_training_step_allocates_nothing() {
 
 #[test]
 fn any_table_model_answers_without_allocating() {
-    use ferrostat::linalg::Matrix;
-    use ferrostat::ml::*;
-    use ferrostat::random::Rng;
+    use mimir::linalg::Matrix;
+    use mimir::ml::*;
+    use mimir::random::Rng;
     let mut rng = Rng::seed_from_u64(1);
     let v: Vec<f64> = (0..1200 * 5).map(|_| rng.next_f64()).collect();
     let x = Matrix::from_vec(1200, 5, v).unwrap();
@@ -309,14 +323,14 @@ fn any_table_model_answers_without_allocating() {
 
 #[test]
 fn a_network_for_pictures_allocates_nothing_by_the_step_or_answer() {
-    use ferrostat::ml::{ConvClassifier, PictureFiles, Pictures};
-    use ferrostat::random::Rng;
+    use mimir::ml::{ConvClassifier, PictureFiles, Pictures};
+    use mimir::random::Rng;
     let mut r = Rng::seed_from_u64(1);
     let x: Vec<u8> = (0..600 * 12 * 12).map(|_| r.next_u64() as u8).collect();
     let y: Vec<usize> = (0..600)
         .map(|_| (r.next_u64() >> 40) as usize % 3)
         .collect();
-    let path = std::env::temp_dir().join(format!("ferrostat-steps-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("mimir-steps-{}", std::process::id()));
     std::fs::write(&path, &x).unwrap();
     // Each half of the memory has about a third.
     let files = PictureFiles::open(&[&path], [12, 12, 1]).unwrap().memory(0);

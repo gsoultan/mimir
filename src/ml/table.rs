@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Any saved table model, behind one type.
 
 use super::naive_bayes::Gaps;
@@ -71,7 +85,7 @@ struct Inner {
     run: Box<Run>,
 }
 
-/// Any table model saved by [`Export`](super::Export) or by mimir, for
+/// Any table model saved by [`Export`](super::Export) or by Go mimir, for
 /// callers that don't know which kind a file holds. It answers as the model
 /// that [`Restore`] reads, which is as fast as the one that was trained, and
 /// far faster than the file's graph for trees and nearest neighbours.
@@ -82,15 +96,15 @@ struct Inner {
 /// to 64 classes and neighbours.
 ///
 /// Missing values are NaN. Trees and forests know what to do with them and
-/// with infinite ones, a linear model has a number for each column's, and models from mimir count
-/// them as mimir does. Other models give a row with one, or with an infinite
+/// with infinite ones, a linear model has a number for each column's, and models from Go mimir count
+/// them as Go mimir does. Other models give a row with one, or with an infinite
 /// value, NaN for an answer, and the other rows theirs.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{Answers, Export, GaussianNb, TableModel};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{Answers, Export, GaussianNb, TableModel};
 ///
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// let x = Matrix::from_rows(&[vec![1.0], vec![1.2], vec![5.0], vec![5.3]])?;
 /// let bytes = GaussianNb::new().fit(&x, &[0, 0, 1, 1])?.to_mim()?;
 ///
@@ -158,7 +172,7 @@ impl TableModel {
     }
 
     /// The table model of a file, or `None` if it holds something else, or a
-    /// model of mimir's that has no counterpart here. [`Model`] still runs
+    /// model of Go mimir's that has no counterpart here. [`Model`] still runs
     /// such a file if it has a graph. The model copies what it needs, so the
     /// file can go. [`Map::keep`] opens one that is in memory already.
     ///
@@ -329,7 +343,7 @@ fn label<M: Predict<Output = usize> + Send + Sync + 'static>(
     (Answers::Label(k), Box::new(run))
 }
 
-/// A naive Bayes model, of which mimir's leave missing values out.
+/// A naive Bayes model, of which Go mimir's leave missing values out.
 fn bayes<M: PredictProba + Gaps + Clone + Send + Sync + 'static>(
     m: M,
     theirs: bool,

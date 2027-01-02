@@ -1,4 +1,18 @@
-//! Training a network over a dataset (mimir's `train`).
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Training a network over a dataset (Go mimir's `train`).
 //!
 //! A [`Trainer`] holds the loss and the options, and
 //! [`fit`](Trainer::fit) runs the epochs: it can evaluate after each, save
@@ -8,11 +22,11 @@
 //! several devices.
 //!
 //! ```
-//! use ferrostat::data::{Synthetic, Stream};
-//! use ferrostat::nn::{optim::Optimizer, Activation, Linear, Sequential};
-//! use ferrostat::random::Rng;
-//! use ferrostat::tensor::Tape;
-//! use ferrostat::train::{self, Accuracy, Trainer};
+//! use mimir::data::{Synthetic, Stream};
+//! use mimir::nn::{optim::Optimizer, Activation, Linear, Sequential};
+//! use mimir::random::Rng;
+//! use mimir::tensor::Tape;
+//! use mimir::train::{self, Accuracy, Trainer};
 //!
 //! let mut rng = Rng::seed_from_u64(1);
 //! let mut tape = Tape::new();
@@ -29,7 +43,7 @@
 //!     .fit(&mut net, &mut tape, &mut Optimizer::adam(0.01), &mut data)?;
 //! assert_eq!(epochs.len(), 3);
 //! assert!(epochs[2].get("accuracy") > Some(0.9));
-//! # Ok::<(), ferrostat::StatError>(())
+//! # Ok::<(), mimir::StatError>(())
 //! ```
 
 mod checkpoint;

@@ -1,11 +1,25 @@
-//! Half and block-quantized types against hashes computed by mimir itself
-//! (`backend/cpu` and `internal/quantize`, Go, at mimir main 2026-12-20):
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Half and block-quantized types against hashes computed by Go mimir itself
+//! (`backend/cpu` and `internal/quantize`, Go, at Go mimir main 2026-12-20):
 //! conversions, quantizers, dequantizers and quantized products must agree
-//! with mimir bit for bit.
+//! with Go mimir bit for bit.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::tensor::half::{self, Bf16, F16};
-use ferrostat::tensor::quant::{self, QMatrix, QScratch, QType};
+use mimir::tensor::half::{self, Bf16, F16};
+use mimir::tensor::quant::{self, QMatrix, QScratch, QType};
 
 struct Rng(u32);
 impl Rng {
@@ -63,7 +77,7 @@ fn input(seed: u32, n: usize, scale: f32, mode: u32) -> Vec<f32> {
 
 #[test]
 #[allow(clippy::cast_possible_truncation)]
-fn halves_match_mimir() {
+fn halves_match_go_mimir() {
     let mut h = OFF;
     let mut r = Rng(7);
     for _ in 0..1 << 22 {
@@ -103,7 +117,7 @@ fn half_slices_round_trip() {
     assert_eq!(F16::from_f32(2f32.powi(-24)).to_f32(), 2f32.powi(-24));
 }
 
-/// (type, mimir's dtype number, mode, scale, [quantized bytes, dequantized,
+/// (type, Go mimir's dtype number, mode, scale, [quantized bytes, dequantized,
 /// sampled elements, products with 1, 3 and 9 rows]).
 const GOLD: &[(QType, u32, u32, f32, [u64; 6])] = &[
     (
@@ -613,7 +627,7 @@ const GOLD: &[(QType, u32, u32, f32, [u64; 6])] = &[
 ];
 
 #[test]
-fn quantization_matches_mimir() {
+fn quantization_matches_go_mimir() {
     let (n, k) = (37, 512);
     let mut scratch = QScratch::new();
     for &(qt, code, mode, scale, want) in GOLD {

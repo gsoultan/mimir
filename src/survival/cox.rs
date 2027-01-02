@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Cox proportional hazards regression.
 
 use super::{check, concordance_index, order_by_time};
@@ -21,8 +35,8 @@ use crate::ml::{check_len, check_out, check_predict, check_train, par, try_vec, 
 /// the number of threads.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::survival::CoxPh;
+/// use mimir::linalg::Matrix;
+/// use mimir::survival::CoxPh;
 ///
 /// let x = Matrix::from_rows(&[vec![0.0], vec![1.0], vec![0.0], vec![1.0], vec![0.5], vec![0.2]]).unwrap();
 /// let time = [5.0, 1.0, 4.0, 2.0, 3.0, 6.0];
@@ -55,7 +69,7 @@ impl CoxPh {
     }
 
     /// An L2 penalty `l2/2 · Σ β²` on the standardized coefficients
-    /// (mimir's default is 0.01), which keeps the fit finite when a column
+    /// (Go mimir's default is 0.01), which keeps the fit finite when a column
     /// separates the events.
     pub fn l2(mut self, l2: f64) -> Self {
         self.l2 = l2;

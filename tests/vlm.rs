@@ -1,12 +1,26 @@
-//! The vision-language model against mimir's, whose trained projector and
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! The vision-language model against Go mimir's, whose trained projector and
 //! adapter it reads.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::llm::{LoraConfig, Pretrained};
-use ferrostat::vision::{
+use mimir::llm::{LoraConfig, Pretrained};
+use mimir::vision::{
     field_examples, Clip, Example, Image, Lesson, TextCodec, Vlm, VlmConfig, VlmTraining,
 };
-use ferrostat::StatError;
+use mimir::StatError;
 use std::path::PathBuf;
 
 /// Bytes as tokens, from 1 on.
@@ -56,7 +70,7 @@ fn parts() -> (Clip, Pretrained) {
     )
 }
 
-/// mimir's trained model.
+/// Go mimir's trained model.
 fn trained() -> Vlm<Bytes> {
     let (clip, mut lm) = parts();
     lm.load_adapter(path("vlm/adapter")).unwrap();
@@ -112,7 +126,7 @@ fn seen(m: &mut Vlm<Bytes>, i: usize, tiles: usize) -> Vec<f32> {
 }
 
 #[test]
-fn it_sees_and_answers_as_mimir_does() {
+fn it_sees_and_answers_as_go_mimir_does() {
     let mut m = trained();
     assert_eq!(*m.config(), CFG);
     // The page and six tiles of 30 pixels, of 16 patches each.
@@ -133,7 +147,7 @@ fn it_sees_and_answers_as_mimir_does() {
 }
 
 #[test]
-fn its_loss_and_gradients_are_those_of_mimir() {
+fn its_loss_and_gradients_are_those_of_go_mimir() {
     for recompute in [false, true] {
         let mut m = trained();
         m.lm_mut().set_recompute(recompute);
@@ -202,7 +216,7 @@ fn it_learns_the_fields_of_invoices_and_keeps_them() {
         })
         .unwrap();
     assert!(first > 3.0 && last < 0.1, "{first} {last}");
-    let dir = std::env::temp_dir().join(format!("ferrostat-vlm-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mimir-vlm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (p, a) = (dir.join("projector.mim"), dir.join("adapter.mim"));
     m.save(&p).unwrap();

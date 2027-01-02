@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Recurrent layers: Elman RNN, LSTM and GRU with PyTorch's equations,
 //! batch first (`[batch, time, features]`), any number of stacked
 //! layers, in one direction or both.
@@ -111,7 +125,7 @@ impl Recurrent {
     }
 
     /// Like [`new`](Self::new), but each layer also reads the sequence from
-    /// its end (PyTorch's `bidirectional=True`, mimir's `Bidirectional`).
+    /// its end (PyTorch's `bidirectional=True`, Go mimir's `Bidirectional`).
     /// The outputs are `[batch, time, 2·hidden]`, the forward direction's
     /// then the backward's, the layers above the first read these, and the
     /// last states are the two directions' side by side, `[batch,
@@ -179,7 +193,7 @@ impl Recurrent {
     }
 
     /// Keeps the state at every `k`-th step for the gradient and computes
-    /// the steps between again (mimir's `StepCheckpoint`), so that a long
+    /// the steps between again (Go mimir's `StepCheckpoint`), so that a long
     /// sequence trains in the memory of `k` steps, for one more forward
     /// pass. 0, the default, keeps every value.
     #[must_use]
@@ -189,7 +203,7 @@ impl Recurrent {
     }
 
     /// Drops each layer's outputs but the last with probability `p` while
-    /// training (PyTorch's `dropout`, mimir's `LayerDropout`), masks drawn
+    /// training (PyTorch's `dropout`, Go mimir's `LayerDropout`), masks drawn
     /// from `seed`.
     pub fn with_layer_dropout(mut self, p: f64, seed: u64) -> Result<Self> {
         self.drop = Some(super::Dropout::new(p, seed)?);

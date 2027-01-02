@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Moment-based normality tests: D'Agostino's skewness and kurtosis tests,
 //! their omnibus `normaltest`, and Jarque–Bera.
 
@@ -77,7 +91,7 @@ fn kurtosis_z(n: f64, b2: f64) -> f64 {
 /// limit of the transformation.
 ///
 /// ```
-/// use ferrostat::hypothesis::{skewtest, Alternative};
+/// use mimir::hypothesis::{skewtest, Alternative};
 ///
 /// let r = skewtest(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8000.0], Alternative::TwoSided).unwrap();
 /// assert!((r.statistic - 3.571773510360407).abs() < 1e-12);
@@ -97,7 +111,7 @@ pub fn skewtest(data: &[f64], alternative: Alternative) -> Result<ZTest> {
 /// allocation.
 ///
 /// ```
-/// use ferrostat::hypothesis::{kurtosistest, Alternative};
+/// use mimir::hypothesis::{kurtosistest, Alternative};
 ///
 /// let data = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
 ///             13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0];
@@ -131,7 +145,7 @@ pub fn normaltest(data: &[f64]) -> Result<ChiSquareTest> {
 /// all equal. One pass, no allocation.
 ///
 /// ```
-/// use ferrostat::hypothesis::jarque_bera;
+/// use mimir::hypothesis::jarque_bera;
 ///
 /// let r = jarque_bera(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8000.0]).unwrap();
 /// assert!((r.statistic - 10.14963415120101).abs() < 1e-12);

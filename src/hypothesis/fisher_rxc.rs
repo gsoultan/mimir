@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Fisher's exact test for r×c contingency tables (Freeman–Halton).
 
 use super::fisher::frexp;
@@ -48,7 +62,7 @@ const RENORM: f64 = 1.0 / (1u64 << 60) as f64;
 /// factorials from `ln Γ`, good to about 1e-13 relative.
 ///
 /// ```
-/// use ferrostat::hypothesis::fisher_exact_rxc;
+/// use mimir::hypothesis::fisher_exact_rxc;
 ///
 /// let t = fisher_exact_rxc(&[3, 1, 0, 1, 2, 4, 0, 3, 2], 3).unwrap();
 /// assert!((t.p_value - 0.111_222_111_222_111_2).abs() < 1e-12);

@@ -1,7 +1,19 @@
 # mimir
 
-Pure-Go machine learning framework (no cgo, no Python at runtime). Run
-`go vet ./...` and `go test ./...` before pushing.
+Machine learning and statistics in pure Rust: no C, no Python, and no crates
+but looma and mim. It was written in Go up to v0.6.0; the tags keep that code.
+Before pushing, run
+
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+    cargo clippy --lib --target aarch64-apple-darwin -- -D warnings
+    cargo check --target wasm32-unknown-unknown
+    cargo test
+
+Library code never panics: no `unwrap`, `expect`, `panic!` or `todo!` outside
+tests. A training step, a prediction and a statistic allocate nothing once
+warm; `tests/*alloc*.rs` count. A change may not make a benchmark slower, which
+CI checks against main.
 
 ## Code tools
 
@@ -50,7 +62,7 @@ own machine, install once:
 
     uv tool install --python 3.13 serena-agent
     uv tool install 'graphifyy[sql]'
-    go install golang.org/x/tools/gopls@latest
+    rustup component add rust-analyzer
 
 Without them the hooks do nothing, and uvx fetches Serena when the MCP
 server first starts.

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! k-means clustering with k-means++ initialization.
 
 use super::{
@@ -23,9 +37,9 @@ use crate::random::Rng;
 /// data is `O(n + k·d)`.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{KMeans, Predict};
-/// use ferrostat::random::Rng;
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{KMeans, Predict};
+/// use mimir::random::Rng;
 ///
 /// let x = Matrix::from_rows(&[
 ///     vec![0.0, 0.0], vec![0.1, 0.0], vec![0.0, 0.1],
@@ -492,11 +506,11 @@ pub struct FittedKMeans {
     /// Whether the kept run met the tolerance before `max_iter`.
     pub converged: bool,
     /// What each column's distances are multiplied by; none if by 1. Only
-    /// models that mimir trained have them.
+    /// models that Go mimir trained have them.
     scale: Vec<f64>,
 }
 
-/// A file has the tables of mimir's `cluster`. Its outputs are minus half the
+/// A file has the tables of Go mimir's `cluster`. Its outputs are minus half the
 /// squared distance to each centre, the largest of which is the row's
 /// cluster, and their softmax.
 impl Describe for FittedKMeans {
@@ -525,8 +539,8 @@ impl Describe for FittedKMeans {
     }
 }
 
-/// Of mimir's files, `inertia` and `iterations` are 0, and columns count as
-/// mimir scaled them.
+/// Of Go mimir's files, `inertia` and `iterations` are 0, and columns count as
+/// Go mimir scaled them.
 impl Restore for FittedKMeans {
     fn restore(model: &Model) -> Result<Self> {
         let t = Tables::of(model, "Center")?;

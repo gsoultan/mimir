@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Text encoders made for search, read from `.mim` files.
 
 use super::{Tokenizer, Unigram, CLS, PAD, SEP};
@@ -76,7 +90,7 @@ pub struct EncoderConfig {
 }
 
 /// Whether a file's metadata is that of a text encoder that [`Encoder`]
-/// opens, BERT or Nomic BERT (mimir's `embed.IsEncoder`).
+/// opens, BERT or Nomic BERT (Go mimir's `embed.IsEncoder`).
 #[must_use]
 pub fn is_encoder(md: MetadataView<'_>) -> bool {
     matches!(
@@ -87,7 +101,7 @@ pub fn is_encoder(md: MetadataView<'_>) -> bool {
 
 impl EncoderConfig {
     /// An encoder's shape from a file's metadata, without its weights
-    /// (mimir's `embed.ReadConfig`).
+    /// (Go mimir's `embed.ReadConfig`).
     ///
     /// # Errors
     ///
@@ -445,14 +459,14 @@ struct Buffers {
 /// reads a question and a passage together and scores how well one answers
 /// the other (the MS MARCO cross-encoders, BGE Reranker).
 ///
-/// mimir's `mim-import` writes such files from Hugging Face checkpoints.
+/// Go mimir's `mim-import` writes such files from Hugging Face checkpoints.
 /// Texts run in batches of like lengths, whatever their order. Once it has
 /// run with as many texts of such lengths, it allocates nothing.
 ///
 /// ```no_run
-/// use ferrostat::text::Encoder;
+/// use mimir::text::Encoder;
 ///
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// let mut m = Encoder::open("bge-small.mim")?;
 /// let q = m.embed_queries(&["where is my order?"])?;
 /// let d = m.embed_documents(&["Orders arrive in three days.", "Pay by card."])?;
@@ -898,7 +912,7 @@ pub fn chance(score: f32) -> f32 {
 mod tests {
     use super::fit;
 
-    /// mimir's loop, a token at a time.
+    /// Go mimir's loop, a token at a time.
     fn slow(mut a: usize, mut b: usize, most: usize) -> (usize, usize) {
         while a + b > most {
             if a > b {

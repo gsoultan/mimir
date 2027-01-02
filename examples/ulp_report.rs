@@ -1,5 +1,19 @@
-//! Measures the accuracy of ferrostat's `f64` functions in units in the
-//! last place (ulps), against 512-bit references from `ferrostat::bigfloat`.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Measures the accuracy of mimir's `f64` functions in units in the
+//! last place (ulps), against 512-bit references from `mimir::bigfloat`.
 //!
 //! ```text
 //! cargo run --release --features bigfloat --example ulp_report
@@ -11,12 +25,12 @@
 
 #![allow(clippy::unwrap_used, clippy::cast_possible_wrap)]
 
-use ferrostat::bigfloat::{special as bs, F512};
-use ferrostat::descriptive as d;
-use ferrostat::distributions::{Continuous, Normal, StudentT};
-use ferrostat::linalg::Matrix;
-use ferrostat::random::Rng;
-use ferrostat::special as sp;
+use mimir::bigfloat::{special as bs, F512};
+use mimir::descriptive as d;
+use mimir::distributions::{Continuous, Normal, StudentT};
+use mimir::linalg::Matrix;
+use mimir::random::Rng;
+use mimir::special as sp;
 
 type F = F512;
 
@@ -349,7 +363,7 @@ fn linalg() {
             // SPD: Bᵀ B + I.
             let spd = a.gram().try_add(&Matrix::identity(n)).unwrap();
             let want = exact_solve(&spd, &b);
-            let got = ferrostat::linalg::Cholesky::new(&spd)
+            let got = mimir::linalg::Cholesky::new(&spd)
                 .unwrap()
                 .solve_refined(&spd, &b)
                 .unwrap();
@@ -389,7 +403,7 @@ fn linalg() {
         .unwrap();
         let b = vec![1.0; n];
         let want = exact_solve(&h, &b);
-        let got = ferrostat::linalg::Cholesky::new(&h)
+        let got = mimir::linalg::Cholesky::new(&h)
             .unwrap()
             .solve_refined(&h, &b)
             .unwrap();

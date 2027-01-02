@@ -1,6 +1,6 @@
 """What a fit costs in each library: seconds, processor time, memory and heap
 allocations, with the error (squared, or the share wrong for support vector
-machines), on the tables of examples/against_mimir.rs.
+machines), on the tables of examples/against_others.rs.
 
     cc -O2 -shared -fPIC -o /tmp/count.so heap/count.c
     LD_PRELOAD=/tmp/count.so python cost.py TABLE.bin LIBRARY MODEL

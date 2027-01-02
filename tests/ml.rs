@@ -1,15 +1,29 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Machine learning: every fitted model is checked against the exact
 //! optimum it claims to reach (normal equations, KKT conditions, zero
 //! gradients) or against values computed by hand.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::linalg::{Matrix, Qr};
-use ferrostat::metrics::{self, Average};
-use ferrostat::ml::*;
-use ferrostat::preprocessing::{self as pre, StandardScaler};
-use ferrostat::random::Rng;
-use ferrostat::StatError;
+use mimir::linalg::{Matrix, Qr};
+use mimir::metrics::{self, Average};
+use mimir::ml::*;
+use mimir::preprocessing::{self as pre, StandardScaler};
+use mimir::random::Rng;
+use mimir::StatError;
 
 fn close(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol * (1.0 + a.abs().max(b.abs()))
@@ -30,7 +44,7 @@ fn regression_data(n: usize, d: usize, seed: u64) -> (Matrix, Vec<f64>, Vec<f64>
         })
         .collect();
     let y = (0..n)
-        .map(|i| ferrostat::linalg::dot(x.row(i), &w) + 3.0 + 0.3 * rng.standard_normal())
+        .map(|i| mimir::linalg::dot(x.row(i), &w) + 3.0 + 0.3 * rng.standard_normal())
         .collect();
     (x, y, w)
 }

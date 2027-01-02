@@ -1,53 +1,38 @@
-//! # ferrostat
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! # mimir
 //!
-//! Statistics and machine learning for Rust, written from scratch, with one
-//! dependency (looma, for multi-core loops).
+//! Machine learning and statistics for Rust, written from scratch: models for
+//! tables, networks, language models, pictures and sound, and what a library
+//! of statistics offers.
 //!
-//! ferrostat aims to cover what a standard statistics library offers (in the
-//! spirit of SciPy's `stats` module and R's base `stats` package), plus core
-//! machine learning, as a native Rust crate. See `SPEC.md` in the repository
-//! for the full scope and milestones.
-//!
-//! ## What's in v0.1
-//!
-//! - [`linalg`]: a dense [`Matrix`](linalg::Matrix) with LU, Cholesky,
-//!   Householder QR and symmetric (Jacobi) eigendecomposition.
-//! - [`random`]: a seedable xoshiro256** generator with normal, gamma and
-//!   beta sampling, shuffling and sampling without replacement.
-//! - [`special`]: gamma, log-gamma, digamma, beta, the regularized
-//!   incomplete gamma and beta functions and their inverses, erf, erfc and
-//!   their inverses, factorials and binomial coefficients.
-//! - [`numeric`]: root finding, adaptive quadrature, and minimization
-//!   (Brent, Nelder–Mead, BFGS, Newton).
-//! - [`descriptive`]: means, medians, modes, spread, all nine quantile
-//!   definitions, moments, correlation, frequency tables, histograms,
-//!   entropy, a one-call [`describe`](descriptive::describe) summary, and
-//!   the streaming [`OnlineStats`](descriptive::OnlineStats).
-//! - [`distributions`]: Normal, Student t, χ², F, Gamma, Beta,
-//!   Exponential, Uniform, LogNormal, Binomial and Poisson behind shared
-//!   [`Continuous`](distributions::Continuous) and
-//!   [`Discrete`](distributions::Discrete) traits (pdf, cdf, sf, ppf, isf,
-//!   moments, entropy, sampling and fitting).
-//! - [`hypothesis`]: t-tests with confidence intervals, one-way ANOVA,
-//!   χ² tests, Mann–Whitney U, Wilcoxon signed-rank, Kolmogorov–Smirnov and
-//!   Shapiro–Wilk, matching `scipy.stats`.
-//! - [`density`]: kernel density estimation with nine kernels and Scott /
-//!   Silverman bandwidths.
-//! - [`resampling`]: bootstrap confidence intervals (percentile, basic,
-//!   BCa), permutation tests (two-sample, paired, correlation) and the
-//!   jackknife, allocation-free with a reusable workspace and reproducible
-//!   per-resample random streams.
-//!
-//! - [`ml`]: linear and logistic regression (L1/L2), naive Bayes, k-NN and
-//!   k-means, multi-core on looma, with allocation-free prediction.
-//! - [`metrics`] and [`preprocessing`]: scores for classifiers and
-//!   regressors; scalers, splits and cross-validation folds.
-//!
-//! Together with [`descriptive`] this covers everything in Python's
-//! `statistics` module (`NormalDist` is
-//! [`distributions::Normal`], `kde` is [`density::Kde`]); see
-//! `docs/PYTHON_PARITY.md` for the full comparison with `scipy.stats` and
-//! `statsmodels`.
+//! - Models for tables: [`tree`] (boosted trees, random forests), [`linear`],
+//!   [`svm`], [`neighbors`], [`bayes`], [`cluster`], [`decompose`], all of them
+//!   and networks for tables and pictures in [`ml`]; [`automl`] chooses among
+//!   them, [`metrics`] scores them, [`preprocessing`] scales and splits.
+//! - Networks: [`tensor`] differentiates, [`nn`] has layers, losses and
+//!   optimizers, [`train`] the loop, [`data`] the batches, [`engine`] the lazy
+//!   graphs, GPUs and meshes of devices, [`backend`] the choice of a device.
+//! - Language, sound and pictures: [`llm`], [`text`], [`audio`], [`vision`];
+//!   [`model`] runs and writes `.mim` files.
+//! - Tasks: [`forecast`], [`recommend`], [`rules`], [`survival`], [`rl`].
+//! - Statistics: [`descriptive`], [`distributions`], [`hypothesis`],
+//!   [`resampling`], [`density`], [`special`], [`numeric`], [`linalg`],
+//!   [`random`]. Together they have everything in Python's `statistics`
+//!   module; `docs/PYTHON_PARITY.md` compares them with `scipy.stats` and
+//!   `statsmodels`.
 //!
 //! ## Design rules
 //!
@@ -63,7 +48,7 @@
 //! - **Reproducible randomness.** Anything random takes an explicit
 //!   [`Rng`](random::Rng), so the same seed gives the same result.
 //! - **Checked against exact references.** The test suite compares results
-//!   with values computed at 512 bits by ferrostat's own arbitrary-precision
+//!   with values computed at 512 bits by mimir's own arbitrary-precision
 //!   arithmetic (the `bigfloat` feature) and rounded once to `f64`. The
 //!   generator is pure Rust (`examples/gen_reference`); no Python or other
 //!   tool is involved.
@@ -71,7 +56,7 @@
 //! ## Example
 //!
 //! ```
-//! use ferrostat::prelude::*;
+//! use mimir::prelude::*;
 //!
 //! let latency = [12.1, 15.3, 11.8, 40.2, 13.0];
 //! let summary = describe(&latency).unwrap();
@@ -110,6 +95,7 @@ pub mod distributions;
 mod eft;
 pub mod engine;
 mod error;
+mod families;
 pub mod forecast;
 pub mod hypothesis;
 pub mod linalg;
@@ -136,9 +122,12 @@ pub mod vision;
 pub mod watch;
 
 pub use alternative::Alternative;
+/// The error of every fallible call, by another name.
+pub use error::StatError as Error;
 pub use error::{Result, StatError};
+pub use families::{backend, bayes, cluster, decompose, linear, neighbors, svm, tree};
 
-/// The most commonly used items, for `use ferrostat::prelude::*`.
+/// The most commonly used items, for `use mimir::prelude::*`.
 pub mod prelude {
     pub use crate::descriptive::{
         correlation, covariance, describe, kurtosis, mean, median, quantile, quantile_with,

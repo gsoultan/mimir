@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The tokenizers of language models, as llama.cpp reads them from the
-//! metadata of a model (mimir's `examples/llama`).
+//! metadata of a model (Go mimir's `examples/llama`).
 
 use super::bpe::{byte_of, letter, number, printable};
 use super::tokenizer::in_ranges;
@@ -76,7 +90,7 @@ impl Cut {
 /// SmolLM do.
 ///
 /// ```no_run
-/// use ferrostat::llm::{Pretrained, Sampler, Tokenizer};
+/// use mimir::llm::{Pretrained, Sampler, Tokenizer};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut model = Pretrained::open("model.mim")?;

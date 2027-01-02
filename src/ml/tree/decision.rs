@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! CART decision trees and random forests.
 
 use super::bins::Bins;
@@ -811,8 +825,8 @@ macro_rules! impl_regressor {
 /// `DecisionTreeClassifier`.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{DecisionTreeClassifier, Predict};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{DecisionTreeClassifier, Predict};
 ///
 /// // XOR needs two levels of splits.
 /// let x = Matrix::from_rows(&[vec![0.0, 0.0], vec![0.0, 1.0], vec![1.0, 0.0], vec![1.0, 1.0]]).unwrap();
@@ -930,8 +944,8 @@ impl_classifier!(FittedDecisionTreeClassifier);
 /// `DecisionTreeRegressor`.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{DecisionTreeRegressor, Predict};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{DecisionTreeRegressor, Predict};
 ///
 /// let x = Matrix::from_rows(&[vec![1.0], vec![2.0], vec![3.0], vec![4.0]]).unwrap();
 /// let m = DecisionTreeRegressor::new().max_depth(1).fit(&x, &[1.0, 1.0, 5.0, 5.0]).unwrap();
@@ -1035,9 +1049,9 @@ impl_regressor!(FittedDecisionTreeRegressor);
 /// forest is the same on any number of threads.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{Predict, RandomForestClassifier};
-/// use ferrostat::random::Rng;
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{Predict, RandomForestClassifier};
+/// use mimir::random::Rng;
 ///
 /// let x = Matrix::from_rows(&[
 ///     vec![0.0, 0.1], vec![0.2, 0.0], vec![0.1, 0.2], vec![0.3, 0.1],
@@ -1175,9 +1189,9 @@ impl_classifier!(FittedRandomForestClassifier);
 /// leave out tell (see [`MaxFeatures::Auto`]).
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{Predict, RandomForestRegressor};
-/// use ferrostat::random::Rng;
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{Predict, RandomForestRegressor};
+/// use mimir::random::Rng;
 ///
 /// let x = Matrix::from_rows(&[vec![1.0], vec![2.0], vec![3.0], vec![10.0], vec![11.0], vec![12.0]]).unwrap();
 /// let y = [1.0, 1.0, 1.0, 9.0, 9.0, 9.0];

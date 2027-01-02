@@ -1,13 +1,27 @@
-//! The training loop, against mimir's and against itself.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! The training loop, against Go mimir's and against itself.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::data::{Dataset, Stream, Synthetic, Targets, Tensors};
-use ferrostat::nn::optim::{schedule, Optimizer};
-use ferrostat::nn::{Activation, BatchNorm, Dropout, LayerState, Linear, Module, Sequential};
-use ferrostat::random::Rng;
-use ferrostat::tensor::{Tape, Tensor, Var};
-use ferrostat::train::{self, Accuracy, Epoch, Replica, Trainer};
-use ferrostat::{Result, StatError};
+use mimir::data::{Dataset, Stream, Synthetic, Targets, Tensors};
+use mimir::nn::optim::{schedule, Optimizer};
+use mimir::nn::{Activation, BatchNorm, Dropout, LayerState, Linear, Module, Sequential};
+use mimir::random::Rng;
+use mimir::tensor::{Tape, Tensor, Var};
+use mimir::train::{self, Accuracy, Epoch, Replica, Trainer};
+use mimir::{Result, StatError};
 use std::cell::RefCell;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -33,7 +47,7 @@ fn net(norm: bool, dropout: bool) -> (Tape, Sequential<f32>) {
         f64::from(k).sin() as f32 * 0.5
     };
     for (l, i, o) in [(&a, 4, 8), (&b, 8, 2)] {
-        // mimir's weights are [out, in].
+        // Go mimir's weights are [out, in].
         let w = t.param_mut(l.weight).unwrap().0;
         for r in 0..o {
             for c in 0..i {
@@ -92,7 +106,7 @@ fn check(name: &str, norm: bool, with: impl Fn(Trainer<'_>) -> Trainer<'_>, want
 }
 
 #[test]
-fn epochs_are_those_of_mimir() {
+fn epochs_are_those_of_go_mimir() {
     let plain = [
         [0.572_193_207, 0.469_836_478, 0.847_656_25],
         [0.399_565_19, 0.310_769_777, 0.957_031_25],
@@ -148,7 +162,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(name: &str) -> Self {
-        let d = std::env::temp_dir().join(format!("ferrostat-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("mimir-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         Dir(d)
     }

@@ -1,4 +1,18 @@
-//! Batches of examples for training (mimir's `data` and `data/datasets`,
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Batches of examples for training (Go mimir's `data` and `data/datasets`,
 //! PyTorch's `torch.utils.data`).
 //!
 //! A [`Dataset`] gives the batches of one epoch after another.
@@ -10,11 +24,11 @@
 //! that [`Stream::normalize`] applies on the way.
 //!
 //! The order of an epoch depends only on the seed and the epoch's number,
-//! and is the one mimir takes. After the first epoch, batches allocate
+//! and is the one Go mimir takes. After the first epoch, batches allocate
 //! nothing.
 //!
 //! ```
-//! use ferrostat::data::{Dataset, Stats, Stream, Synthetic, Targets};
+//! use mimir::data::{Dataset, Stats, Stream, Synthetic, Targets};
 //!
 //! let source = Synthetic::new(10_000, 4, 8, 1);
 //! let stats = Stats::of(&source, 2)?;
@@ -33,7 +47,7 @@
 //!     }
 //!     assert_eq!(rows, 10_000);
 //! }
-//! # Ok::<(), ferrostat::StatError>(())
+//! # Ok::<(), mimir::StatError>(())
 //! ```
 
 mod csv;
@@ -201,8 +215,8 @@ impl From<Vec<usize>> for Labels {
 /// Examples held in memory.
 ///
 /// ```
-/// use ferrostat::data::{Dataset, Tensors};
-/// use ferrostat::tensor::Tensor;
+/// use mimir::data::{Dataset, Tensors};
+/// use mimir::tensor::Tensor;
 ///
 /// let x = Tensor::from_vec(&[3, 2], vec![0., 1., 2., 3., 4., 5.])?;
 /// let mut data = Tensors::new(x, vec![0, 1, 0])?.batch(2);
@@ -210,7 +224,7 @@ impl From<Vec<usize>> for Labels {
 /// assert_eq!(data.next()?.map(|b| b.x.len()), Some(4));
 /// assert_eq!(data.next()?.map(|b| b.x.len()), Some(2));
 /// assert!(data.next()?.is_none());
-/// # Ok::<(), ferrostat::StatError>(())
+/// # Ok::<(), mimir::StatError>(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct Tensors {

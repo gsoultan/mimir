@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Logistic regression: binary and multinomial, with L1 and L2 penalties.
 
 use super::linear::soft_threshold;
@@ -49,8 +63,8 @@ const NEWTON_MAX_PARAMS: usize = 1_000;
 /// `PerfectSeparationError`); add a small `l2`.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{LogisticRegression, Predict, PredictProba};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{LogisticRegression, Predict, PredictProba};
 ///
 /// let x = Matrix::from_rows(&[
 ///     vec![0.0], vec![1.0], vec![2.0], vec![3.0], vec![4.0], vec![5.0],
@@ -1013,7 +1027,7 @@ pub struct FittedLogisticRegression {
 
 impl FittedLogisticRegression {
     /// The model whose coefficients and intercepts are the weighted means
-    /// of `models`' (alike when `weights` is `None`), as mimir's
+    /// of `models`' (alike when `weights` is `None`), as Go mimir's
     /// `linear.Merge` averages them: how models fit on separate shares of
     /// the rows become one. The models must have the same features and
     /// classes.

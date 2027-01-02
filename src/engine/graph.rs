@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The lazy graph: operations record nodes, and [`Engine::realize`]
 //! computes the ones asked for.
 
@@ -202,7 +216,7 @@ impl Graph {
     }
 }
 
-/// A lazy tensor engine, the port of mimir's: operations on [`Lazy`]
+/// A lazy tensor engine, the port of Go mimir's: operations on [`Lazy`]
 /// tensors record a graph, [`Engine::grad`] extends it with derivatives,
 /// and [`Engine::realize`] fuses it into kernels, plans their memory, and
 /// runs them on the CPU.
@@ -219,9 +233,9 @@ impl Graph {
 /// attention and linear algebra return `F32`.
 ///
 /// ```
-/// use ferrostat::engine::Engine;
+/// use mimir::engine::Engine;
 ///
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// let mut g = Engine::new();
 /// let w = g.data(&[1.0, 2.0], &[2])?;
 /// for _ in 0..100 {
@@ -976,7 +990,7 @@ impl Engine {
     }
 
     /// Uniform numbers in `[0, 1)`: element `i` depends only on `seed` and
-    /// `i`, and equals mimir's.
+    /// `i`, and equals Go mimir's.
     ///
     /// # Errors
     ///
@@ -1625,8 +1639,8 @@ impl Engine {
 
     /// `t · wᵀ`, as a linear layer multiplies by its weights `w`,
     /// `[out, in]`. Weights of [`DType::Quant`] are not decoded: each block
-    /// of a row of `t` is rounded to 8-bit integers, as llama.cpp and mimir
-    /// do, and results equal mimir's to the bit. They have no gradient.
+    /// of a row of `t` is rounded to 8-bit integers, as llama.cpp and Go mimir
+    /// do, and results equal Go mimir's to the bit. They have no gradient.
     ///
     /// # Errors
     ///
@@ -1764,7 +1778,7 @@ impl Engine {
         self.push(Op::Scatter(axis as u8), n.dtype, n.shape, &[t, idx, src])
     }
 
-    // --- Composites, defined as mimir defines them ---
+    // --- Composites, defined as Go mimir defines them ---
 
     /// `a − b`.
     ///

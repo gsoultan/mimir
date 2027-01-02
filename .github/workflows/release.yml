@@ -1,0 +1,21 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # A pre-release if the version says so, as v1.0.0-rc.1 does.
+      - name: release notes from the merged pull requests
+        run: |
+          kind=$(grep -q -- - <<<"$GITHUB_REF_NAME" && echo --prerelease || true)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $kind
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

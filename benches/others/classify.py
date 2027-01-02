@@ -1,5 +1,5 @@
 """Classic classifiers in scikit-learn and PyTorch, on the tables of
-examples/against_mimir.rs. The columns are those of examples/classify.rs.
+examples/against_others.rs. The columns are those of examples/classify.rs.
 
     pip install numpy scikit-learn torch
     python classify.py DIR [MODEL ...]

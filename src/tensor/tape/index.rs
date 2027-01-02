@@ -1,6 +1,20 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Indexing, ordering, running and layout operations: gather and scatter,
 //! sort and top-k, cumulative sums and maxima, `where`, padding, slicing,
-//! flipping, unfolding, stacking and splitting (mimir's `Gather`,
+//! flipping, unfolding, stacking and splitting (Go mimir's `Gather`,
 //! `Scatter`, `Sort`, `TopK`, `CumSum`, `Where`, `Pad`, `Shrink`, `Flip`,
 //! `Unfold`, `Stack` and `Split`; PyTorch's functions of the same names).
 //!
@@ -204,7 +218,7 @@ impl<T: Float> Tape<T> {
     }
 
     /// The block `ranges` of `a`: half-open `(start, end)` in each
-    /// dimension (mimir's `Shrink`).
+    /// dimension (Go mimir's `Shrink`).
     pub fn slice(&mut self, a: Var, ranges: &[(usize, usize)]) -> Result<Var> {
         let sa = self.shape_of(a)?;
         let at = self.ids.len();
@@ -227,7 +241,7 @@ impl<T: Float> Tape<T> {
     }
 
     /// `a` with `pads[d].0` elements of `value` before and `pads[d].1`
-    /// after it in each dimension `d` (mimir's `Pad`).
+    /// after it in each dimension `d` (Go mimir's `Pad`).
     pub fn pad(&mut self, a: Var, pads: &[(usize, usize)], value: T) -> Result<Var> {
         let sa = self.shape_of(a)?;
         if pads.len() != sa.ndim() {

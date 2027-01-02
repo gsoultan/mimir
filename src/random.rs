@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! A seedable random number generator, written from scratch.
 //!
 //! [`Rng`] is xoshiro256** seeded through splitmix64. The same seed always
@@ -34,7 +48,7 @@ impl SplitMix64 {
 /// The library's random number generator: xoshiro256**.
 ///
 /// ```
-/// use ferrostat::random::Rng;
+/// use mimir::random::Rng;
 ///
 /// let mut a = Rng::seed_from_u64(42);
 /// let mut b = Rng::seed_from_u64(42);
@@ -79,7 +93,7 @@ impl Rng {
     /// bijective 64-bit mixer before it is combined with the key.
     ///
     /// ```
-    /// use ferrostat::random::Rng;
+    /// use mimir::random::Rng;
     ///
     /// let key = Rng::seed_from_u64(42).next_u64();
     /// let a = Rng::stream(key, 7).next_u64();

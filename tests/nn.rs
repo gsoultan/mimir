@@ -1,7 +1,21 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Neural networks: optimizers against PyTorch's update rules (numpy
 //! re-implementations, 30 steps, f64), layers against direct loops,
 //! every layer and loss gradient against central differences, schedules
-//! against mimir's formulas, checkpoints, and a 100 000-row training run.
+//! against Go mimir's formulas, checkpoints, and a 100 000-row training run.
 
 #![allow(
     clippy::unwrap_used,
@@ -11,14 +25,14 @@
     clippy::too_many_lines
 )]
 
-use ferrostat::nn::optim::{schedule, Optimizer};
-use ferrostat::nn::{
+use mimir::nn::optim::{schedule, Optimizer};
+use mimir::nn::{
     checkpoint, loss, Activation, BatchNorm, Cell, Conv2dLayer, Dropout, Embedding, LayerNorm,
     Linear, Module, MultiheadAttention, Recurrent, RmsNorm, Sequential, TransformerBlock,
 };
-use ferrostat::random::Rng;
-use ferrostat::tensor::{Conv2d, Float, Tape, Tensor, Var};
-use ferrostat::StatError;
+use mimir::random::Rng;
+use mimir::tensor::{Conv2d, Float, Tape, Tensor, Var};
+use mimir::StatError;
 
 include!("reference/nn_optim.rs");
 
@@ -113,7 +127,7 @@ fn optimizers_skip_frozen_parameters_and_validate() {
 }
 
 #[test]
-fn schedules_follow_mimir() {
+fn schedules_follow_go_mimir() {
     assert!(close(schedule::step_decay(1.0, 3, 0.5, 7), 0.25, 1e-15));
     assert!(close(schedule::cosine(1.0, 0.0, 10, 5), 0.5, 1e-15));
     assert!(close(schedule::cosine(1.0, 0.1, 10, 10), 0.1, 1e-15));
@@ -1009,7 +1023,7 @@ fn mlp_trains_on_100k_rows() {
     let epochs = 4;
     for epoch in 0..epochs {
         opt.set_lr(schedule::cosine(3e-3, 1e-4, epochs, epoch));
-        let order = ferrostat::nn::shuffled(train, &mut rng);
+        let order = mimir::nn::shuffled(train, &mut rng);
         for batch in order.chunks(256) {
             tape.reset();
             targets.clear();
@@ -1053,7 +1067,7 @@ fn lstm_learns_a_sequence_task() {
     let mut opt = Optimizer::adam(1e-2);
     let mut tb = Vec::new();
     for _ in 0..6 {
-        let order = ferrostat::nn::shuffled(n, &mut rng);
+        let order = mimir::nn::shuffled(n, &mut rng);
         for batch in order.chunks(128) {
             tape.reset();
             tb.clear();

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Running sums, sorts, Fourier transforms, linear algebra, attention,
 //! sparse patterns and samplers of the lazy engine, with their
 //! derivatives, which are built from the engine's own operations and can
@@ -207,9 +221,9 @@ impl Engine {
     /// their positions.
     ///
     /// ```
-    /// use ferrostat::engine::Engine;
+    /// use mimir::engine::Engine;
     ///
-    /// # fn main() -> ferrostat::Result<()> {
+    /// # fn main() -> mimir::Result<()> {
     /// let mut g = Engine::new();
     /// let x = g.data(&[2.0, 3.0, 1.0], &[3])?;
     /// let (v, i) = g.sort(x, 0, true)?;
@@ -675,9 +689,9 @@ impl Engine {
     /// the last of `a`'s. The leading dimensions broadcast.
     ///
     /// ```
-    /// use ferrostat::engine::Engine;
+    /// use mimir::engine::Engine;
     ///
-    /// # fn main() -> ferrostat::Result<()> {
+    /// # fn main() -> mimir::Result<()> {
     /// let mut g = Engine::new();
     /// let a = g.data(&[2.0, 1.0, 1.0, 3.0], &[2, 2])?;
     /// let b = g.data(&[3.0, 5.0], &[2])?;
@@ -965,7 +979,7 @@ impl Engine {
     // --- Samplers ---
 
     /// A sample of Gamma(α, 1) for each element `α` of `alpha`: it depends
-    /// only on `seed`, its place and `α`, and equals mimir's. NaN unless
+    /// only on `seed`, its place and `α`, and equals Go mimir's. NaN unless
     /// `α` is positive. The gradient keeps the quantile of each sample.
     ///
     /// # Errors
@@ -1004,9 +1018,9 @@ impl Engine {
     /// not `q·k`. A query that sees no key gets zeros.
     ///
     /// ```
-    /// use ferrostat::engine::{Attention, Engine};
+    /// use mimir::engine::{Attention, Engine};
     ///
-    /// # fn main() -> ferrostat::Result<()> {
+    /// # fn main() -> mimir::Result<()> {
     /// let mut g = Engine::new();
     /// let q = g.randn(1, &[2, 5, 8])?;
     /// let causal = Attention {

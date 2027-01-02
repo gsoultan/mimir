@@ -1,6 +1,20 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Half-precision storage types: [`Bf16`] and [`F16`].
 //!
-//! As in mimir, the half types are storage: values are widened to `f32`
+//! As in Go mimir, the half types are storage: values are widened to `f32`
 //! exactly, computed in `f32`, and rounded back to the nearest half value,
 //! ties to even. A NaN stays a NaN (quiet), and a value too large becomes
 //! an infinity of its sign. The bulk conversions run in parallel and never

@@ -1,4 +1,18 @@
-//! Search models taught from scratch (mimir's `text/embed.Teach`): a BERT
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Search models taught from scratch (Go mimir's `text/embed.Teach`): a BERT
 //! encoder with a vocabulary of the examples' own words, taught to embed
 //! questions near their passages or to score a question with a passage,
 //! and written as a file that [`Encoder`](super::Encoder) opens as it opens
@@ -461,7 +475,7 @@ fn save(
 /// passages are left out.
 ///
 /// ```
-/// use ferrostat::text::self_examples;
+/// use mimir::text::self_examples;
 ///
 /// let ex = self_examples(&["one two three four five six seven eight nine"], 1);
 /// assert_eq!(ex.len(), 1);
@@ -542,7 +556,7 @@ mod tests {
 
     #[test]
     fn rejects_too_few_examples() {
-        let path = std::env::temp_dir().join("ferrostat-teach-few.mim");
+        let path = std::env::temp_dir().join("mimir-teach-few.mim");
         let r = teach_encoder(
             &path,
             &examples()[..3],
@@ -555,7 +569,7 @@ mod tests {
 
     #[test]
     fn teaches_an_embedding_model_that_the_encoder_opens() {
-        let path = std::env::temp_dir().join("ferrostat-teach-embed.mim");
+        let path = std::env::temp_dir().join("mimir-teach-embed.mim");
         let ex = examples();
         let mut losses = Vec::new();
         let r = teach_encoder(&path, &ex, &[] as &[&str], &small(false), |_, _, l| {
@@ -593,7 +607,7 @@ mod tests {
 
     #[test]
     fn teaches_a_reranker_that_the_encoder_opens() {
-        let path = std::env::temp_dir().join("ferrostat-teach-rank.mim");
+        let path = std::env::temp_dir().join("mimir-teach-rank.mim");
         let ex = examples();
         let r = teach_encoder(&path, &ex, &[] as &[&str], &small(true), |_, _, _| true);
         assert!(r.is_ok(), "{r:?}");

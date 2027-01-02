@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! N-dimensional tensors and reverse-mode automatic differentiation, the
-//! base of ferrostat's neural networks (mimir's `tensor` package, PyTorch's
+//! base of mimir's neural networks (Go mimir's `tensor` package, PyTorch's
 //! `torch.Tensor` and `torch.autograd`).
 //!
 //! A [`Tensor`] is a dense row-major array of `f32` or `f64` with up to
@@ -11,7 +25,7 @@
 //! steps.
 //!
 //! ```
-//! use ferrostat::tensor::{Tape, Tensor};
+//! use mimir::tensor::{Tape, Tensor};
 //!
 //! let mut tape = Tape::<f64>::new();
 //! let w = tape.param(Tensor::from_vec(&[2, 1], vec![0.5, -1.0]).unwrap()).unwrap();
@@ -160,7 +174,7 @@ pub trait Float:
     fn lift(self, f: &[fn(f64) -> f64]) -> Self {
         Self::from_f64(f.first().map_or(f64::NAN, |f| f(self.to_f64())))
     }
-    /// `erf x`, from ferrostat's `f64` erf.
+    /// `erf x`, from mimir's `f64` erf.
     fn erf(self) -> Self {
         Self::from_f64(crate::special::erf(self.to_f64()))
     }

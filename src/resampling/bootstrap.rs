@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Bootstrap confidence intervals and the jackknife.
 
 use super::parallel::{fill_blocks, Parallel, PARALLEL_MIN_WORK};
@@ -91,9 +105,9 @@ enum Design {
 /// undefined, and `low` and `high` are NaN, as in SciPy.
 ///
 /// ```
-/// use ferrostat::descriptive::{quantile_in_place, QuantileMethod};
-/// use ferrostat::random::Rng;
-/// use ferrostat::resampling::{bootstrap, BootstrapConfig, CiMethod, Workspace};
+/// use mimir::descriptive::{quantile_in_place, QuantileMethod};
+/// use mimir::random::Rng;
+/// use mimir::resampling::{bootstrap, BootstrapConfig, CiMethod, Workspace};
 ///
 /// let data = [3.1, 2.4, 5.9, 4.4, 3.8, 2.9, 6.1, 4.0, 3.5, 4.7, 5.2, 3.3];
 /// let median = |s: &mut [f64]| quantile_in_place(s, 0.5, QuantileMethod::Linear).unwrap_or(f64::NAN);
@@ -130,9 +144,9 @@ where
 /// samples, `paired=False`).
 ///
 /// ```
-/// use ferrostat::descriptive::mean;
-/// use ferrostat::random::Rng;
-/// use ferrostat::resampling::{bootstrap_two_sample, BootstrapConfig, Workspace};
+/// use mimir::descriptive::mean;
+/// use mimir::random::Rng;
+/// use mimir::resampling::{bootstrap_two_sample, BootstrapConfig, Workspace};
 ///
 /// let a = [5.1, 4.8, 6.0, 5.5, 5.9, 6.3, 5.0];
 /// let b = [4.2, 4.0, 4.9, 3.8, 4.4, 4.6];
@@ -177,8 +191,8 @@ where
 /// kept in [`Workspace::jackknife_values`].
 ///
 /// ```
-/// use ferrostat::descriptive::mean;
-/// use ferrostat::resampling::{jackknife, Workspace};
+/// use mimir::descriptive::mean;
+/// use mimir::resampling::{jackknife, Workspace};
 ///
 /// let data = [1.0, 2.0, 3.0, 4.0, 10.0];
 /// let mut ws = Workspace::new();
@@ -468,8 +482,8 @@ where
 /// first call of a given size and thread count, calls never allocate.
 ///
 /// ```
-/// use ferrostat::random::Rng;
-/// use ferrostat::resampling::{bootstrap, bootstrap_par, BootstrapConfig, Serial, Workspace};
+/// use mimir::random::Rng;
+/// use mimir::resampling::{bootstrap, bootstrap_par, BootstrapConfig, Serial, Workspace};
 ///
 /// let data: Vec<f64> = (0..50).map(|i| (i as f64).sqrt()).collect();
 /// let mean = |s: &mut [f64]| s.iter().sum::<f64>() / s.len() as f64;

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Kernels of the CPU backend that read whole tensors: running sums and
 //! maxima, sorts, segments, Fourier transforms, linear algebra and
 //! samplers. Each writes one output from inputs that are contiguous.
@@ -1791,7 +1805,7 @@ fn open(w: u32) -> f64 {
     (f64::from(w) + 0.5) / 4_294_967_296.0
 }
 
-/// Gamma(α, 1) by Marsaglia and Tsang's method (2000), as mimir draws it.
+/// Gamma(α, 1) by Marsaglia and Tsang's method (2000), as Go mimir draws it.
 fn gamma(alpha: f64, seed: u64, i: usize) -> f64 {
     if !(alpha > 0.0) {
         return f64::NAN;
@@ -1824,7 +1838,7 @@ fn gamma(alpha: f64, seed: u64, i: usize) -> f64 {
 }
 
 /// Poisson(λ): products of uniforms below 10, and Hörmann's transformed
-/// rejection (1993) from there on, as mimir draws it.
+/// rejection (1993) from there on, as Go mimir draws it.
 fn poisson(rate: f64, seed: u64, i: usize) -> f64 {
     if rate == 0.0 {
         return 0.0;

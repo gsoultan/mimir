@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! GPUs: CUDA, ROCm and Metal devices.
 //!
 //! A kernel of the engine becomes source in the language of the device
@@ -139,10 +153,10 @@ static DEFAULT: RwLock<Option<(Device, Arc<dyn Driver>)>> = RwLock::new(None);
 /// they are.
 ///
 /// ```no_run
-/// use ferrostat::engine::{set_default_device, Device};
-/// use ferrostat::llm::Pretrained;
+/// use mimir::engine::{set_default_device, Device};
+/// use mimir::llm::Pretrained;
 ///
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// set_default_device(Device::Cuda(0))?;
 /// let llm = Pretrained::open("model.mim")?;
 /// # Ok(())
@@ -173,12 +187,12 @@ pub fn default_device() -> Device {
 /// Where the time of `device` went since this was last asked, kernel by kernel,
 /// to find out what to make faster: how long each took, how often it ran, and the
 /// first words of its body. Only CUDA and ROCm devices tell, and only if the
-/// environment had the variable `FERROSTAT_CLOCK` when the device was first used,
+/// environment had the variable `MIMIR_CLOCK` when the device was first used,
 /// for keeping the times costs some. If it was `each`, the last launches follow one
 /// by one.
 ///
 /// ```no_run
-/// use ferrostat::engine::{device_clock, Device};
+/// use mimir::engine::{device_clock, Device};
 ///
 /// if let Some(times) = device_clock(Device::Cuda(0)) {
 ///     eprintln!("{times}");
@@ -190,7 +204,7 @@ pub fn device_clock(device: Device) -> Option<String> {
     all.iter().find(|d| d.0 == device)?.1.clock()
 }
 
-/// Every device this system has, the processor first (mimir's `Devices`):
+/// Every device this system has, the processor first (Go mimir's `Devices`):
 /// each NVIDIA and AMD GPU that opens, by number, then a Mac's GPU. A
 /// device found is kept open.
 #[must_use]

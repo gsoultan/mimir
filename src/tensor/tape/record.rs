@@ -1,4 +1,18 @@
-//! What a tape recorded, as the graph of a `.mim` file (mimir's `Export`).
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! What a tape recorded, as the graph of a `.mim` file (Go mimir's `Export`).
 
 use super::conv::Conv3d;
 use super::{bad, Binary, Conv2d, Op, Pool2d, Tape, Unary, Var};
@@ -15,7 +29,7 @@ const MOST: usize = 1 << 28;
 
 /// A network on a [`Tape`] to be written as a `.mim` file, whose graph
 /// computes its outputs from its inputs: [`Model`](crate::model::Model),
-/// mimir and other runtimes of the format run it, without the code that
+/// Go mimir and other runtimes of the format run it, without the code that
 /// built the network.
 ///
 /// Run the network once on inputs of the shape the file is for, in
@@ -30,14 +44,15 @@ const MOST: usize = 1 << 28;
 /// depends on an input through them.
 ///
 /// ```
-/// use ferrostat::model::{Feed, Model, Recorded};
-/// use ferrostat::nn::{Activation, Linear, Module};
-/// use ferrostat::random::Rng;
-/// use ferrostat::tensor::Tape;
+/// use mimir::model::{Feed, Model, Recorded};
+/// use mimir::nn::{Activation, Linear, Module};
+/// use mimir::random::Rng;
+/// use mimir::tensor::Tape;
 ///
 /// let mut tape: Tape<f32> = Tape::new();
 /// let rng = &mut Rng::seed_from_u64(1);
-/// let (a, b) = (Linear::new(&mut tape, 3, 8, rng)?, Linear::new(&mut tape, 8, 2, rng)?);
+/// let mut a = Linear::new(&mut tape, 3, 8, rng)?;
+/// let mut b = Linear::new(&mut tape, 8, 2, rng)?;
 ///
 /// let x = tape.input_slice(&[1, 3], &[0.1, 0.2, 0.3])?;
 /// let h = a.forward(&mut tape, x)?;
@@ -49,13 +64,13 @@ const MOST: usize = 1 << 28;
 ///     .params("", &[("a.weight", a.weight), ("b.weight", b.weight)])
 ///     .to_mim(&tape)?;
 ///
-/// let model = Model::from_map(ferrostat::map::Map::from_bytes(&bytes)?)?;
+/// let model = Model::from_map(mimir::map::Map::from_bytes(&bytes)?)?;
 /// let mut run = model.session()?;
 /// run.run(&[("x", Feed::Floats(&[0.1, 0.2, 0.3], &[1, 3]))])?;
 /// for (a, b) in run.floats("y")?.iter().zip(tape.value(y)?.data()) {
 ///     assert!((a - b).abs() < 1e-5);
 /// }
-/// # Ok::<(), ferrostat::StatError>(())
+/// # Ok::<(), mimir::StatError>(())
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct Recorded {

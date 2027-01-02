@@ -1,10 +1,24 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! XGBoost interoperability: models XGBoost 3 saved (JSON and UBJSON)
 //! predict as XGBoost's own `predict` did, and XGBoost parameters set up
 //! the same booster.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::{
+use mimir::linalg::Matrix;
+use mimir::ml::{
     load_xgboost, xgboost_params, FittedGradientBoostingClassifier,
     FittedGradientBoostingRegressor, Predict, PredictProba, XgboostEstimator, XgboostModel,
 };
@@ -68,6 +82,35 @@ fn xgboost_models_predict_as_xgboost_does() {
     check_regressor("forest", &FOREST);
     check_classifier("logistic", &LOGISTIC);
     check_classifier("softprob", &SOFTPROB);
+}
+
+/// Splits on sets of categories, with rows that lack theirs, as the model of
+/// `tools/xgboost/make.py` has them.
+#[test]
+fn categories_split_as_in_xgboost() {
+    let of = |name: &str| format!("{}/testdata/xgboost/{name}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(of("category.answers.json")).unwrap();
+    // `{"rows": [[..], ..], "answers": [..]}`, where a missing value is null.
+    let (rows, answers) = text.split_once("\"answers\"").unwrap();
+    let numbers = |s: &str| -> Vec<f64> {
+        s.split([',', '[', ']', '{', '}', ':'])
+            .map(str::trim)
+            .filter(|w| !w.is_empty() && *w != "\"rows\"")
+            .map(|w| w.parse().unwrap_or(f64::NAN))
+            .collect()
+    };
+    let (rows, answers) = (numbers(rows), numbers(answers));
+    assert_eq!((rows.len(), answers.len()), (60 * 5, 60 * 2));
+    let model = std::fs::read(of("category.json")).unwrap();
+    let model = FittedGradientBoostingClassifier::from_xgboost(&model).unwrap();
+    let x = Matrix::from_vec(60, 5, rows).unwrap();
+    let p = model.predict_proba(&x).unwrap();
+    for (i, want) in answers.chunks(2).enumerate() {
+        assert!(
+            close(p[(i, 0)], want[0]) && close(p[(i, 1)], want[1]),
+            "row {i}"
+        );
+    }
 }
 
 #[test]

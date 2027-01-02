@@ -1,12 +1,26 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Kernels of products by block-quantized weights.
 //!
 //! A kernel multiplies one row of weights by a tile of rows of int8
 //! activations, block by block: the weights' block is unpacked once and
 //! reused for every row of the tile. For each row it adds to `lanes`
 //! float accumulators (4 for Q8_0, 2 for Q4_K, 1 for Q6_K) exactly the
-//! terms mimir's `qdotQ8_0Go`, `qdotQ4KGo` and `qdotQ6KGo` add, in their
+//! terms Go mimir's `qdotQ8_0Go`, `qdotQ4KGo` and `qdotQ6KGo` add, in their
 //! order: integer sums are exact in any order, and each float operation is
-//! the same one, so every kernel here agrees with mimir bit for bit.
+//! the same one, so every kernel here agrees with Go mimir bit for bit.
 //!
 //! This is one of the few modules allowed `unsafe`: the AVX2 kernels
 //! need it to load vectors from slices and to be called after the CPU
@@ -29,7 +43,7 @@ pub(super) const fn lanes(qt: QType) -> usize {
     }
 }
 
-/// The product from a row's accumulators, as mimir combines them.
+/// The product from a row's accumulators, as Go mimir combines them.
 #[inline]
 pub(super) fn combine(qt: QType, a: &[f32]) -> f32 {
     match qt {

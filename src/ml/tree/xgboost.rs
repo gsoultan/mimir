@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! XGBoost interoperability: models XGBoost saved, and XGBoost's training
 //! parameters.
 //!
@@ -962,7 +976,7 @@ impl XgboostConfig {
 /// defaults, so a params dict carries over as it is:
 ///
 /// ```
-/// use ferrostat::ml::{xgboost_params, XgboostEstimator};
+/// use mimir::ml::{xgboost_params, XgboostEstimator};
 ///
 /// let cfg = xgboost_params(r#"{"objective": "binary:logistic", "eta": 0.1,
 ///     "max_depth": 4, "subsample": 0.8, "reg_alpha": 0.5, "n_estimators": 300}"#).unwrap();
@@ -1086,7 +1100,7 @@ pub fn xgboost_params(params: &str) -> Result<XgboostConfig> {
                 return Err(bad("XGBoost parameter: only uniform sampling"))
             }
             "device" if text() != "cpu" => {
-                return Err(bad("XGBoost parameter: ferrostat trains on the CPU"))
+                return Err(bad("XGBoost parameter: mimir trains on the CPU"))
             }
             "missing" if !v.num().is_some_and(f64::is_nan) => {
                 return Err(bad("XGBoost parameter: missing values are NaN"))

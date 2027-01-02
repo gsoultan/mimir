@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Optimizers and learning-rate schedules, with PyTorch's update rules
-//! and defaults (mimir's `optim`).
+//! and defaults (Go mimir's `optim`).
 //!
 //! An [`Optimizer`] updates every trainable parameter of a [`Tape`] from
 //! the gradients [`Tape::backward`] left. Its state is allocated on the
@@ -282,7 +296,7 @@ impl<T: Float> Optimizer<T> {
         self.t
     }
 
-    /// A copy of the state, for a checkpoint or another optimizer (mimir's
+    /// A copy of the state, for a checkpoint or another optimizer (Go mimir's
     /// `Snapshot`): the steps taken and each parameter's buffers.
     #[must_use]
     pub fn snapshot(&self) -> OptimizerState<T> {
@@ -295,7 +309,7 @@ impl<T: Float> Optimizer<T> {
     }
 
     /// Takes a state from [`snapshot`](Self::snapshot) of an optimizer of
-    /// the same method (mimir's `Restore`).
+    /// the same method (Go mimir's `Restore`).
     ///
     /// # Errors
     ///
@@ -314,7 +328,7 @@ impl<T: Float> Optimizer<T> {
 
     /// An optimizer with the same method, settings, learning rate and
     /// gradient scale but no state, for a replica of the parameters on
-    /// another tape (mimir's `Over`); [`restore`](Self::restore) gives it
+    /// another tape (Go mimir's `Over`); [`restore`](Self::restore) gives it
     /// this one's state.
     #[must_use]
     pub fn fresh(&self) -> Self {
@@ -340,7 +354,7 @@ impl<T: Float> Optimizer<T> {
     }
 
     /// Whether every gradient that [`step`](Self::step) would use is a
-    /// finite number (mimir's `GradsFinite`), so that a step after a
+    /// finite number (Go mimir's `GradsFinite`), so that a step after a
     /// gradient scale too large can be skipped.
     pub fn grads_finite(&self, tape: &Tape<T>) -> bool {
         (0..tape.n_params()).all(|i| {
@@ -788,7 +802,7 @@ fn sign<T: Float>(v: T) -> T {
 }
 
 /// Learning-rate schedules: each maps an epoch (or step), counted from 0,
-/// to a learning rate, with mimir's and PyTorch's formulas. Set the
+/// to a learning rate, with Go mimir's and PyTorch's formulas. Set the
 /// result with [`Optimizer::set_lr`].
 pub mod schedule {
     /// `lr · gammaᶠˡᵒᵒʳ⁽ᵉᵖᵒᶜʰ/ⁿ⁾` (`StepLR`).

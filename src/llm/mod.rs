@@ -1,7 +1,21 @@
-//! Large language models (mimir's `llm`): decoder-only transformers of the
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Large language models (Go mimir's `llm`): decoder-only transformers of the
 //! Llama family, built and trained natively.
 //!
-//! [`LlmConfig`] describes the architectures mimir runs: Llama 1 to 3
+//! [`LlmConfig`] describes the architectures Go mimir runs: Llama 1 to 3
 //! (grouped-query attention, RoPE on interleaved pairs or on halves,
 //! linear RoPE scaling), Qwen 2 (biased query, key and value projections),
 //! Qwen 3 (each query and key head normalized), and Gemma 2 and 3 (scaled
@@ -29,9 +43,9 @@
 //! [`Tokenizer`] turns text into its tokens and back.
 //!
 //! ```
-//! use ferrostat::llm::{Decoder, Llm, LlmConfig, Sampler};
-//! use ferrostat::random::Rng;
-//! use ferrostat::tensor::Tape;
+//! use mimir::llm::{Decoder, Llm, LlmConfig, Sampler};
+//! use mimir::random::Rng;
+//! use mimir::tensor::Tape;
 //!
 //! let cfg = LlmConfig::tiny(64);
 //! let mut tape = Tape::<f32>::new();

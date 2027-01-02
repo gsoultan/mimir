@@ -1,16 +1,30 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Training over several devices takes the steps that one takes on a tape.
 #![allow(clippy::cast_precision_loss)]
 
-use ferrostat::engine::{Mesh, Spec};
-use ferrostat::model::{Feed, Recorded};
-use ferrostat::nn::optim::Optimizer;
-use ferrostat::nn::{
+use mimir::engine::{Mesh, Spec};
+use mimir::model::{Feed, Recorded};
+use mimir::nn::optim::Optimizer;
+use mimir::nn::{
     Activation, DecoderBlock, Embedding, Linear, Mlp, Module, RotaryEmbedding, TransformerBlock,
 };
-use ferrostat::random::Rng;
-use ferrostat::tensor::{Tape, Var};
-use ferrostat::train::{Divisible, Layouts, Sharded};
-use ferrostat::StatError;
+use mimir::random::Rng;
+use mimir::tensor::{Tape, Var};
+use mimir::train::{Divisible, Layouts, Sharded};
+use mimir::StatError;
 use std::error::Error;
 
 type Done = Result<(), Box<dyn Error>>;
@@ -30,7 +44,7 @@ struct Net {
 }
 
 impl Net {
-    fn new(tape: &mut Tape<f32>) -> ferrostat::Result<Self> {
+    fn new(tape: &mut Tape<f32>) -> mimir::Result<Self> {
         let rng = &mut Rng::seed_from_u64(3);
         let rope = RotaryEmbedding::new(WIDTH / 4, 10_000.0)?;
         Ok(Self {
@@ -47,12 +61,7 @@ impl Net {
     }
 
     /// The loss, and the lookup that the tokens gave.
-    fn loss(
-        &mut self,
-        tape: &mut Tape<f32>,
-        x: &[usize],
-        y: &[usize],
-    ) -> ferrostat::Result<[Var; 2]> {
+    fn loss(&mut self, tape: &mut Tape<f32>, x: &[usize], y: &[usize]) -> mimir::Result<[Var; 2]> {
         let first = self.embed.lookup(tape, x)?;
         let h = tape.reshape(first, &[x.len() / LENGTH, LENGTH, WIDTH])?;
         let h = self.gpt2.forward(tape, h)?;
@@ -78,9 +87,9 @@ fn batch(step: u64, rows: usize) -> (Vec<usize>, Vec<usize>) {
 fn steps(
     tape: &mut Tape<f32>,
     opt: &mut Optimizer<f32>,
-    loss: &mut dyn FnMut(&mut Tape<f32>) -> ferrostat::Result<[Var; 3]>,
+    loss: &mut dyn FnMut(&mut Tape<f32>) -> mimir::Result<[Var; 3]>,
     n: usize,
-) -> ferrostat::Result<()> {
+) -> mimir::Result<()> {
     for _ in 0..n {
         tape.reset();
         let [l, ..] = loss(tape)?;
@@ -92,10 +101,7 @@ fn steps(
 }
 
 /// The losses and parameters after `steps` steps on a tape.
-fn alone(
-    opt: &Optimizer<f32>,
-    steps: u64,
-) -> ferrostat::Result<(Vec<f64>, Tape<f32>, Optimizer<f32>)> {
+fn alone(opt: &Optimizer<f32>, steps: u64) -> mimir::Result<(Vec<f64>, Tape<f32>, Optimizer<f32>)> {
     let (mut tape, mut opt) = (Tape::new(), opt.clone());
     let mut net = Net::new(&mut tape)?;
     let mut losses = Vec::new();
@@ -113,7 +119,7 @@ fn step(
     opt: &mut Optimizer<f32>,
     x: &[usize],
     y: &[usize],
-) -> ferrostat::Result<f64> {
+) -> mimir::Result<f64> {
     tape.reset();
     let [l, _] = net.loss(tape, x, y)?;
     tape.zero_grad();
@@ -122,7 +128,7 @@ fn step(
     Ok(f64::from(tape.value(l)?.data()[0]))
 }
 
-fn recorded(net: &mut Net, tape: &mut Tape<f32>, rows: usize) -> ferrostat::Result<Recorded> {
+fn recorded(net: &mut Net, tape: &mut Tape<f32>, rows: usize) -> mimir::Result<Recorded> {
     tape.reset();
     let zeros = vec![0; rows * LENGTH];
     let [l, first] = net.loss(tape, &zeros, &zeros)?;
@@ -136,7 +142,7 @@ fn ints(v: &[usize]) -> Vec<i32> {
     v.iter().map(|&v| i32::try_from(v).unwrap_or(0)).collect()
 }
 
-fn take(all: &mut Sharded, s: u64, rows: usize) -> ferrostat::Result<f64> {
+fn take(all: &mut Sharded, s: u64, rows: usize) -> mimir::Result<f64> {
     let (x, y) = batch(s, rows);
     let n = [x.len()];
     let (x, y) = (ints(&x), ints(&y));
@@ -144,7 +150,7 @@ fn take(all: &mut Sharded, s: u64, rows: usize) -> ferrostat::Result<f64> {
 }
 
 /// The farthest that parameters lie apart, relative to the largest of each.
-fn apart(a: &Tape<f32>, b: &Tape<f32>) -> ferrostat::Result<f32> {
+fn apart(a: &Tape<f32>, b: &Tape<f32>) -> mimir::Result<f32> {
     let mut worst = 0f32;
     for p in a.params() {
         let (x, y) = (a.value(p)?.data(), b.value(p)?.data());
@@ -223,7 +229,7 @@ fn every_optimizer_takes_the_steps_of_a_tape() -> Done {
         ("radam", Adam::radam(0.01).betas(0.9, 0.6)),
         ("lion", Adam::lion(0.001).weight_decay(0.1)),
     ] {
-        let run = |sharded: bool| -> ferrostat::Result<(Tape<f32>, Adam)> {
+        let run = |sharded: bool| -> mimir::Result<(Tape<f32>, Adam)> {
             let (mut tape, mut opt) = (Tape::new(), opt.clone());
             let mut net = Mlp::new(
                 &mut tape,
@@ -239,13 +245,13 @@ fn every_optimizer_takes_the_steps_of_a_tape() -> Done {
                     .collect::<Vec<_>>()
             };
             let (x, y) = (draw(1.0), draw(3.0));
-            let mut loss = |tape: &mut Tape<f32>| -> ferrostat::Result<[Var; 3]> {
+            let mut loss = |tape: &mut Tape<f32>| -> mimir::Result<[Var; 3]> {
                 let (x, y) = (
                     tape.input_slice(&[8, 4], &x)?,
                     tape.input_slice(&[8, 4], &y)?,
                 );
                 let h = net.forward(tape, x)?;
-                Ok([ferrostat::nn::loss::mse(tape, h, y)?, x, y])
+                Ok([mimir::nn::loss::mse(tape, h, y)?, x, y])
             };
             // Two steps on the tape, then four of each kind, and one more on
             // the tape with what came back.

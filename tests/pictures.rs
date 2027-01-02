@@ -1,11 +1,25 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Convolutional networks for pictures: that they learn, that a seed gives one
 //! network however many threads there are, and what they refuse.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::ml::{ConvClassifier, FittedConvClassifier, PictureFiles, Pictures};
-use ferrostat::random::Rng;
-use ferrostat::StatError;
+use mimir::ml::{ConvClassifier, FittedConvClassifier, PictureFiles, Pictures};
+use mimir::random::Rng;
+use mimir::StatError;
 use std::path::PathBuf;
 
 /// Pictures of 16 × 12 pixels in two colours, noisy, each with a bar 5 long:
@@ -212,7 +226,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let d = std::env::temp_dir().join(format!("ferrostat-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("mimir-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         Self(d)
     }

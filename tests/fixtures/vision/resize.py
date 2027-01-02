@@ -4,7 +4,7 @@ python3 tests/fixtures/vision/resize.py
 
 Pillow 11 resized rows first, then columns; Pillow 12 does columns first when
 the height shrinks much more than the width, which moves a few pixels by a
-level or two. ferrostat keeps Pillow 11's order, so the passes are made one
+level or two. mimir keeps Pillow 11's order, so the passes are made one
 at a time here, which gives the same bytes in every version.
 """
 from pathlib import Path

@@ -1,12 +1,26 @@
-//! Audio (mimir's `audio`, torchaudio's transforms): WAV files in and out,
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Audio (Go mimir's `audio`, torchaudio's transforms): WAV files in and out,
 //! band-limited resampling, spectrograms, mel spectrograms and MFCCs, and
 //! a convolutional network that classifies sounds from their log mel
 //! spectrogram.
 //!
 //! ```
-//! use ferrostat::audio::{AudioClassifier, Clip, Mel};
-//! use ferrostat::tensor::Tape;
-//! use ferrostat::random::Rng;
+//! use mimir::audio::{AudioClassifier, Clip, Mel};
+//! use mimir::tensor::Tape;
+//! use mimir::random::Rng;
 //!
 //! // A 440 Hz tone, written as WAV and read back.
 //! let tone: Vec<f32> = (0..8000).map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 8000.0).sin() * 0.5).collect();
@@ -300,7 +314,7 @@ impl Default for Mel {
 }
 
 impl Mel {
-    /// mimir's defaults at `rate` samples a second.
+    /// Go mimir's defaults at `rate` samples a second.
     pub fn new(rate: u32) -> Self {
         Self {
             rate,
@@ -446,7 +460,7 @@ impl Spectrogram {
         let pad = n / 2;
         for (i, (v, &w)) in frame.iter_mut().zip(&self.window).enumerate() {
             // Reflect padding without repeating the edge; zeros when the
-            // clip is no longer than the padding (as mimir).
+            // clip is no longer than the padding (as Go mimir).
             let k = start + i; // position in the padded clip
             let src = if t > pad {
                 if k < pad {
@@ -661,7 +675,7 @@ impl MelSpectrogram {
 
 /// Mel-frequency cepstral coefficients: the orthonormal DCT-II along the
 /// bands of a log mel spectrogram (as torchaudio's `MFCC`, which takes it
-/// of decibels; mimir takes it of the natural log, as here).
+/// of decibels; Go mimir takes it of the natural log, as here).
 #[derive(Debug, Clone)]
 pub struct Mfcc {
     mels: usize,

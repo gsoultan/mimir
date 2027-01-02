@@ -1,8 +1,22 @@
-//! Whisper against a computation in 64 bits and mimir's transcripts.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Whisper against a computation in 64 bits and Go mimir's transcripts.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::audio::{Speech, Whisper};
-use ferrostat::StatError;
+use mimir::audio::{Speech, Whisper};
+use mimir::StatError;
 use std::path::PathBuf;
 
 const PROMPT: [u32; 4] = [260, 261, 265, 269];
@@ -71,7 +85,7 @@ fn marks(s: &str) -> String {
 }
 
 #[test]
-fn transcripts_are_mimirs() {
+fn transcripts_are_go_mimirs() {
     let mut m = open();
     assert!(m.multilingual());
     assert_eq!(m.languages(), ["en", "de", "fr"]);
@@ -149,7 +163,7 @@ fn wrong_calls_give_errors() {
 #[test]
 fn damaged_files_give_errors() {
     let b = std::fs::read(path("whisper")).unwrap();
-    let map = |b: &[u8]| ferrostat::map::Map::from_bytes(b).unwrap();
+    let map = |b: &[u8]| mimir::map::Map::from_bytes(b).unwrap();
     for i in 0..60 {
         let _ = Whisper::from_map(map(&b[..b.len() * i / 60]));
         let mut c = b.clone();

@@ -1,17 +1,31 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Engines and models on a GPU: the one of `tests/fake_gpu/device.cpp`,
 //! which compiles kernels for the CPU.
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::engine::{default_device, device_clock, set_default_device, Device, Engine};
-use ferrostat::linalg::Matrix;
-use ferrostat::llm::Pretrained;
-use ferrostat::ml::{
+use mimir::engine::{default_device, device_clock, set_default_device, Device, Engine};
+use mimir::linalg::Matrix;
+use mimir::llm::Pretrained;
+use mimir::ml::{
     ConvClassifier, GradientBoostingClassifier, GradientBoostingRegressor, Loss, MlpClassifier,
     MlpRegressor, PictureFiles, Pictures, Predict, PredictProba,
 };
-use ferrostat::random::Rng;
-use ferrostat::StatError;
+use mimir::random::Rng;
+use mimir::StatError;
 use std::path::Path;
 
 #[path = "fake_gpu/build.rs"]
@@ -75,7 +89,7 @@ fn boosters(d: Device) {
     assert_ne!(on, cpu);
     assert_eq!(on, m.clone().device(d).fit(&x, &y, &mut rng()).unwrap());
     let rmse =
-        |m: &ferrostat::ml::FittedGradientBoostingRegressor| error(&m.predict(&xt).unwrap(), &yt);
+        |m: &mimir::ml::FittedGradientBoostingRegressor| error(&m.predict(&xt).unwrap(), &yt);
     near(rmse(&on), rmse(&cpu), "squared");
     for (a, b) in (on.feature_importances().iter()).zip(cpu.feature_importances()) {
         assert!((a - b).abs() < 0.03, "importance {a}, not {b}");
@@ -342,11 +356,11 @@ fn a_device_is_chosen() {
         // One of them measures what its kernels take.
         let timed = d == Device::Cuda(0);
         if timed {
-            std::env::set_var("FERROSTAT_CLOCK", "1");
+            std::env::set_var("MIMIR_CLOCK", "1");
         }
         boosters(d);
         large(d);
-        std::env::remove_var("FERROSTAT_CLOCK");
+        std::env::remove_var("MIMIR_CLOCK");
         let times = device_clock(d);
         assert_eq!(times.is_some(), timed);
         if let Some(times) = times {

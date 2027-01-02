@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! `tests/reference/hypothesis_more.rs`: the studentized range
 //! distribution and Tukey's HSD (with Games–Howell), McNemar's test,
 //! Fisher's exact test on r×c tables, and Type III sums of squares for the
@@ -19,9 +33,9 @@
 //!   between least-squares fits with sum-to-zero contrasts.
 //! - McNemar sums binomial probabilities exactly.
 
-use ferrostat::bigfloat::special as sp;
-use ferrostat::bigfloat::{BigFloat, F128};
-use ferrostat::random::Rng;
+use mimir::bigfloat::special as sp;
+use mimir::bigfloat::{BigFloat, F128};
+use mimir::random::Rng;
 
 use crate::hypothesis_extra::{chi2_sf, f_sf, rss};
 use crate::mp::{arr, f, fu, lit, sum, F};
@@ -555,7 +569,7 @@ pub struct TwoWay3Case {
     ];
     out.push("pub const SR_PPF: &[SrPpfCase] = &[".into());
     let results = par_map(ppf_points, |&(p, k, df)| {
-        let guess = ferrostat::distributions::StudentizedRange::new(k as f64, df)
+        let guess = mimir::distributions::StudentizedRange::new(k as f64, df)
             .unwrap()
             .ppf(p);
         let q = sr_ppf(p, k, df, guess);
@@ -661,7 +675,7 @@ pub struct TwoWay3Case {
         if is_p {
             to512(sr_all_g(stat, k, df)[1])
         } else {
-            let guess = ferrostat::distributions::StudentizedRange::new(k as f64, df)
+            let guess = mimir::distributions::StudentizedRange::new(k as f64, df)
                 .unwrap()
                 .ppf(0.95);
             to512(sr_ppf(0.95, k, df, guess))

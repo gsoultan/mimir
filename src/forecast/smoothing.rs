@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Holt–Winters exponential smoothing.
 
 use super::{check_series, default_holdout, scale};
@@ -5,7 +19,7 @@ use crate::error::{Result, StatError};
 use crate::ml::try_vec;
 
 /// Exponential smoothing with a damped additive trend and an optional
-/// additive season (ETS(A,Ad,A) in error-correction form), as mimir's
+/// additive season (ETS(A,Ad,A) in error-correction form), as Go mimir's
 /// `Smooth` fits it:
 ///
 /// - level `ℓₜ = α(yₜ − sₜ₋ₘ) + (1 − α)(ℓₜ₋₁ + φbₜ₋₁)`
@@ -14,7 +28,7 @@ use crate::ml::try_vec;
 ///
 /// `α ∈ [0.01, 0.99]`, `β ∈ [0, 0.5]`, `γ ∈ [0, 0.99]` and `φ ∈ [0.8, 1]`
 /// minimize the squared one-step errors of the steps before the hold-out,
-/// by a coordinate pattern search: mimir's coarse-to-fine search, then
+/// by a coordinate pattern search: Go mimir's coarse-to-fine search, then
 /// carried on to steps of `1e-7` until no coordinate improves. The
 /// state starts from the first one or two seasons (the first value
 /// without a season).
@@ -189,7 +203,7 @@ impl HoltWinters {
             let mut best = f64::INFINITY;
             let mut step = 0.1;
             while step > 1e-7 {
-                // mimir's three rounds per step on the coarse steps, then
+                // Go mimir's three rounds per step on the coarse steps, then
                 // rounds until no coordinate improves.
                 let max_rounds = if step > 1e-3 { 3 } else { 1000 };
                 for round in 0..max_rounds {

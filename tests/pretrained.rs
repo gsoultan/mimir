@@ -1,11 +1,25 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Language models of files: the logits of six families against float64
 //! references checked against llama.cpp, decoding against whole passes,
 //! LoRA against finite differences, and files that were changed.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::llm::{LoraConfig, Pretrained, Sampler};
-use ferrostat::nn::optim::Optimizer;
-use ferrostat::tensor::QType;
+use mimir::llm::{LoraConfig, Pretrained, Sampler};
+use mimir::nn::optim::Optimizer;
+use mimir::tensor::QType;
 use std::path::PathBuf;
 
 const FAMILIES: [&str; 6] = ["llama", "qwen2", "qwen3", "gemma2", "gemma3", "phi3"];
@@ -232,7 +246,7 @@ fn pairs_learn_through_frozen_weights() {
         m.adapters_mut().zero_grad();
         // Saved, and put on a model anew.
         let s = m.score(&refs, &learn).unwrap();
-        let file = std::env::temp_dir().join(format!("ferrostat-{family}-adapter.mim"));
+        let file = std::env::temp_dir().join(format!("mimir-{family}-adapter.mim"));
         m.save_adapter(&file, "", "a test").unwrap();
         let mut n = open(family);
         n.load_adapter(&file).unwrap();
@@ -312,7 +326,7 @@ fn merged_and_quantized_models_save_whole() {
             opt.step(m.adapters_mut()).unwrap();
             m.adapters_mut().zero_grad();
         }
-        let file = std::env::temp_dir().join(format!("ferrostat-{family}-merged.mim"));
+        let file = std::env::temp_dir().join(format!("mimir-{family}-merged.mim"));
         assert!(m.save(&file).is_err());
         let apart = m.score(&refs, &learn).unwrap();
         m.merge_lora().unwrap();

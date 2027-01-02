@@ -1,4 +1,18 @@
-//! Vocabularies learned from texts (mimir's `text.LearnMerges` and
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Vocabularies learned from texts (Go mimir's `text.LearnMerges` and
 //! `text.LearnPieces`): byte-pair merges, and SentencePiece vocabularies of
 //! the BPE kind as a Llama model's GGUF file holds them.
 
@@ -66,7 +80,7 @@ impl Pieces {
 /// characters that are not spaces, after `▁` for the space before it.
 ///
 /// ```
-/// use ferrostat::text::learn_pieces;
+/// use mimir::text::learn_pieces;
 ///
 /// let p = learn_pieces(&["low lower lowest", "low slow"], 300);
 /// assert_eq!(&p.tokens[..3], ["<unk>", "<s>", "</s>"]);
@@ -174,7 +188,7 @@ impl PartialOrd for Candidate {
 /// is changed to the merged symbols. A word without a count counts once.
 ///
 /// ```
-/// use ferrostat::text::learn_merges;
+/// use mimir::text::learn_merges;
 ///
 /// let mut words: Vec<Vec<String>> = ["l o w", "l o w e r", "n e w"]
 ///     .iter()
@@ -182,7 +196,8 @@ impl PartialOrd for Candidate {
 ///     .collect();
 /// let merges = learn_merges(&mut words, &[5, 2, 6], 2);
 /// assert_eq!(merges[0], ("l".to_string(), "o".to_string()));
-/// assert_eq!(words[0], ["lo", "w"]);
+/// assert_eq!(merges[1], ("lo".to_string(), "w".to_string()));
+/// assert_eq!(words[1], ["low", "e", "r"]);
 /// ```
 pub fn learn_merges(
     words: &mut [Vec<String>],

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Tests for equal variances: Bartlett, Levene (Brown–Forsythe) and
 //! Fligner–Killeen.
 
@@ -98,7 +112,7 @@ fn center_of(g: &[f64], center: Center, buf: &mut [f64]) -> Result<f64> {
 /// passes over each group, no allocation.
 ///
 /// ```
-/// use ferrostat::hypothesis::bartlett;
+/// use mimir::hypothesis::bartlett;
 ///
 /// let a = [8.88, 9.12, 9.04, 8.98, 9.00, 9.08, 9.01, 8.85, 9.06, 8.99];
 /// let b = [8.88, 8.95, 9.29, 9.44, 9.15, 9.58, 8.36, 9.18, 8.67, 9.05];
@@ -153,7 +167,7 @@ pub fn bartlett<G: AsRef<[f64]>>(groups: &[G]) -> Result<ChiSquareTest> {
 /// mean; up to 512 values live on the stack, see [`levene_with`].
 ///
 /// ```
-/// use ferrostat::hypothesis::{levene, Center};
+/// use mimir::hypothesis::{levene, Center};
 ///
 /// let a = [8.88, 9.12, 9.04, 8.98, 9.00, 9.08, 9.01, 8.85, 9.06, 8.99];
 /// let b = [8.88, 8.95, 9.29, 9.44, 9.15, 9.58, 8.36, 9.18, 8.67, 9.05];
@@ -247,7 +261,7 @@ fn levene_impl<G: AsRef<[f64]>>(
 /// [`fligner_with`]. `O(N log N)`.
 ///
 /// ```
-/// use ferrostat::hypothesis::{fligner, Center};
+/// use mimir::hypothesis::{fligner, Center};
 ///
 /// let a = [8.88, 9.12, 9.04, 8.98, 9.00, 9.08, 9.01, 8.85, 9.06, 8.99];
 /// let b = [8.88, 8.95, 9.29, 9.44, 9.15, 9.58, 8.36, 9.18, 8.67, 9.05];

@@ -1,14 +1,28 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Automatic model search: scores reproduced by hand, ordering, blends,
 //! the held-out path on a large table, determinism and bad inputs.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::automl::{AutoMl, Family, HOLDOUT_ROWS, STACK_MARGIN};
-use ferrostat::linalg::Matrix;
-use ferrostat::metrics::{log_loss, rmse};
-use ferrostat::ml::{GaussianNb, LinearRegression, Predict, PredictProba};
-use ferrostat::random::Rng;
-use ferrostat::StatError;
+use mimir::automl::{AutoMl, Family, HOLDOUT_ROWS, STACK_MARGIN};
+use mimir::linalg::Matrix;
+use mimir::metrics::{log_loss, rmse};
+use mimir::ml::{GaussianNb, LinearRegression, Predict, PredictProba};
+use mimir::random::Rng;
+use mimir::StatError;
 
 /// Three noisy Gaussian blobs in 4 dimensions.
 fn blobs(n: usize, seed: u64) -> (Matrix, Vec<usize>) {
@@ -211,7 +225,7 @@ fn search_is_deterministic_for_any_thread_count() {
             .search_classifier(&x, &y)
             .unwrap()
     });
-    let scores = |r: &ferrostat::automl::AutoMlResult| {
+    let scores = |r: &mimir::automl::AutoMlResult| {
         r.trials
             .iter()
             .map(|t| (t.candidate.clone(), t.score, t.plain))

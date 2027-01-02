@@ -1,8 +1,22 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Trained models as `.mim` files, and back.
 //!
 //! A file holds the graph that computes the model's answers, so that
 //! whatever runs `.mim` files runs the model, and its tables under the names
-//! and with the shape that mimir gives them, so that the model itself can be
+//! and with the shape that Go mimir gives them, so that the model itself can be
 //! read again.
 
 use super::tree::{json, Json};
@@ -15,9 +29,9 @@ use mim::{DType, Opcode, SectionKind, ValueKind};
 use std::path::Path;
 
 /// The metadata key that holds the shape of a learned model as JSON, as
-/// mimir writes it.
+/// Go mimir writes it.
 const SHAPE: &str = "mimir.shape";
-/// The key for the shape of a model that mimir has no such kind of.
+/// The key for the shape of a model that Go mimir has no such kind of.
 const OWN: &str = "ferrostat.shape";
 
 /// The size of the first dimension of rows: as many as a run is given.
@@ -89,7 +103,7 @@ impl Builder {
         self.shape = json;
     }
 
-    /// Marks the model as one that mimir can run but not read again.
+    /// Marks the model as one that Go mimir can run but not read again.
     pub fn own(&mut self) {
         self.key = OWN;
     }
@@ -156,7 +170,7 @@ impl Builder {
     }
 
     /// The outputs of a classifier: logits, whose softmax gives the
-    /// probabilities, as mimir's models answer, and the probabilities.
+    /// probabilities, as Go mimir's models answer, and the probabilities.
     pub fn classes(&mut self, logits: V) -> Result<()> {
         let axis = attr("axis", AttrValueBuf::Int(1));
         let p = self.call("softmax", &[logits], &self.dims(logits), vec![axis])?;
@@ -517,10 +531,10 @@ pub trait Describe {
 }
 
 /// Trained models that can be written as `.mim` files, which this crate's
-/// [`Model`], mimir and other runtimes of the format run.
+/// [`Model`], Go mimir and other runtimes of the format run.
 ///
 /// The file's graph takes `input`, rows of features of 32-bit floats, as
-/// many as there are. Its first output, `output`, is what mimir's models of
+/// many as there are. Its first output, `output`, is what Go mimir's models of
 /// the kind answer: the value of each row, `[rows, 1]`, or its logits,
 /// `[rows, classes]`, whose softmax gives the probabilities. Classifiers
 /// have those as a second output, `probabilities`, but for support vector
@@ -534,12 +548,12 @@ pub trait Describe {
 /// far sooner.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{Export, LinearRegression, Predict, Restore, FittedLinearRegression};
-/// use ferrostat::model::{Feed, Model};
-/// use ferrostat::map::Map;
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{Export, LinearRegression, Predict, Restore, FittedLinearRegression};
+/// use mimir::model::{Feed, Model};
+/// use mimir::map::Map;
 ///
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// let x = Matrix::from_rows(&[vec![0.0], vec![1.0], vec![2.0]])?;
 /// let m = LinearRegression::new().fit(&x, &[1.0, 3.0, 5.0])?;
 /// let file = Model::from_map(Map::from_bytes(&m.to_mim()?)?)?;
@@ -585,7 +599,7 @@ pub trait Export: Describe {
 impl<T: Describe> Export for T {}
 
 /// Trained models that can be read again from the files that [`Export`] or
-/// mimir wrote, to answer faster than their graph does.
+/// Go mimir wrote, to answer faster than their graph does.
 pub trait Restore: Sized {
     /// The model of a file.
     ///
@@ -725,7 +739,7 @@ pub fn below(v: f64) -> f64 {
     })
 }
 
-/// Rows times `weights`, `[outputs, features]`, plus `bias`, as mimir's
+/// Rows times `weights`, `[outputs, features]`, plus `bias`, as Go mimir's
 /// linear models are laid out.
 pub fn linear(b: &mut Builder, weights: &Matrix, bias: &[f64], link: &str) -> Result<V> {
     let (k, d) = weights.shape();
@@ -786,7 +800,7 @@ pub fn unlog(v: f64) -> f64 {
     }
 }
 
-/// How the columns of rows are shifted and scaled before a model that mimir
+/// How the columns of rows are shifted and scaled before a model that Go mimir
 /// trained compares them with its own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scaling {

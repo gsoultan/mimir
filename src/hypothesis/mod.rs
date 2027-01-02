@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Hypothesis tests in the style of `scipy.stats`.
 //!
 //! | Test | Function | SciPy |
@@ -50,7 +64,7 @@
 //!   p-value costs `O(m · k)` for tail size `k`, not the full distribution.
 //!
 //! ```
-//! use ferrostat::hypothesis::{ttest_ind, Alternative, Variances};
+//! use mimir::hypothesis::{ttest_ind, Alternative, Variances};
 //!
 //! let a = [5.1, 4.9, 5.6, 5.8, 6.0, 5.3];
 //! let b = [6.2, 6.8, 6.1, 7.0, 6.5, 6.9];
@@ -139,7 +153,7 @@ pub(crate) const EXACT_WORK_MAX: u64 = 1 << 26;
 /// first, largest calls. [`Workspace::with_capacity`] preallocates.
 ///
 /// ```
-/// use ferrostat::hypothesis::{mannwhitneyu_with, Alternative, Method, Workspace};
+/// use mimir::hypothesis::{mannwhitneyu_with, Alternative, Method, Workspace};
 ///
 /// let mut ws = Workspace::with_capacity(64);
 /// let x = [1.1, 2.3, 0.4, 3.3, 2.0];

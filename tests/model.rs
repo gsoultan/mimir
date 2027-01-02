@@ -1,13 +1,27 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Models of `.mim` files: the format's own conformance corpus, its
 //! composites against references in `f64`, and exported networks against
 //! what PyTorch, ONNX Runtime and the format's reference executor gave.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
-use ferrostat::map::Map;
-use ferrostat::model::{Feed, Model, Session};
-use ferrostat::StatError;
 use mim::DType as Type;
+use mimir::map::Map;
+use mimir::model::{Feed, Model, Session};
+use mimir::StatError;
 
 fn path(name: &str) -> String {
     format!("{}/tests/fixtures/mim/{name}", env!("CARGO_MANIFEST_DIR"))
@@ -249,4 +263,88 @@ fn wrong_inputs_are_errors() {
     let good = [(name.as_str(), Feed::Ints(&[1, 2, 3], &[1, 3]))];
     s.run(&good).unwrap();
     assert!(s.floats("nothing").is_err());
+}
+
+/// The float32s of base64 text.
+fn decode(text: &str) -> Vec<f32> {
+    let (mut bytes, mut word, mut bits) = (Vec::new(), 0u32, 0);
+    for c in text.bytes() {
+        let six = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        word = word << 6 | u32::from(six);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((word >> bits) as u8);
+        }
+    }
+    let words = bytes.as_chunks::<4>().0.iter();
+    words.map(|b| f32::from_le_bytes(*b)).collect()
+}
+
+/// A small Llama of `Q4_K` and `Q6_K` weights that keeps its keys and values
+/// in the file's variables: against an oracle in `f64`, with the cache in half
+/// precision, and with activations rounded to eight bits as llama.cpp does,
+/// which moves the logits about as far as llama.cpp's own.
+#[test]
+fn a_quantized_llama_answers_as_its_oracle() {
+    let dir = format!("{}/testdata/llama", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(format!("{dir}/expected.json")).unwrap();
+    let field = |name: &str| {
+        let (_, rest) = text.split_once(&format!("\"{name}\":")).unwrap();
+        rest.trim_start()
+    };
+    let list = |name: &str| field(name)[1..].split_once(']').unwrap().0;
+    let ids = |name: &str| -> Vec<i32> {
+        let words = list(name).split(',');
+        words.map(|w| w.trim().parse().unwrap()).collect()
+    };
+    let (prompt, greedy) = (ids("prompt_ids"), ids("greedy"));
+    let first = decode(field("prompt_logits")[1..].split_once('"').unwrap().0);
+    let steps: Vec<Vec<f32>> = list("greedy_logits").split(',').map(decode).collect();
+    let far = field("llama_cpp_max_diff");
+    let far: f32 = far[..far.find([',', '\n', '}']).unwrap()]
+        .trim()
+        .parse()
+        .unwrap();
+    let vocab = first.len() / prompt.len();
+    assert_eq!((greedy.len(), steps.len(), vocab), (8, 8, 441));
+    let best = |v: &[f32]| (0..v.len()).fold(0, |b, i| if v[i] > v[b] { i } else { b });
+    for (name, rounded) in [("f16-cache", false), ("a8", true)] {
+        let model = Model::open(format!("{dir}/tiny-q4km-{name}.mim")).unwrap();
+        let mut s = model.session().unwrap();
+        let mut step = |tokens: &[i32], at: usize| -> Vec<f32> {
+            let n = tokens.len();
+            let places: Vec<i32> = (at..at + n).map(|i| i32::try_from(i).unwrap()).collect();
+            let shape = [1, n];
+            s.run(&[
+                ("tokens", Feed::Ints(tokens, &shape)),
+                ("positions", Feed::Ints(&places, &shape)),
+            ])
+            .unwrap();
+            s.floats("logits").unwrap().to_vec()
+        };
+        let near = |got: &[f32], want: &[f32]| {
+            assert_eq!(got.len(), want.len());
+            let most = want.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let limit = if rounded { 1.5 * far } else { 1e-3 * most };
+            let off = got.iter().zip(want).map(|(a, b)| (a - b).abs());
+            let off = off.fold(0f32, f32::max);
+            assert!(off <= limit, "{name}: {off}, at most {limit}");
+        };
+        let mut logits = step(&prompt, 0);
+        near(&logits, &first);
+        for (i, (&token, want)) in greedy.iter().zip(&steps).enumerate() {
+            let last = &logits[logits.len() - vocab..];
+            near(last, want);
+            assert!(rounded || best(last) == token as usize, "{name}, step {i}");
+            logits = step(&[token], prompt.len() + i);
+        }
+    }
 }

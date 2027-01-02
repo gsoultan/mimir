@@ -1,4 +1,18 @@
-//! A lazy tensor engine: the port of mimir's.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! A lazy tensor engine: the port of Go mimir's.
 //!
 //! Operations on an [`Engine`] record a graph instead of computing.
 //! [`Engine::realize`] then compiles what was asked for: runs of
@@ -11,7 +25,7 @@
 //! graph with other numbers, finds its plan, and runs without planning or
 //! allocating.
 //!
-//! Elementwise operations have the bits mimir's portable CPU kernels give
+//! Elementwise operations have the bits Go mimir's portable CPU kernels give
 //! them. Matrix products and convolutions use the CPU's vector units and
 //! may differ in the last bits.
 //!

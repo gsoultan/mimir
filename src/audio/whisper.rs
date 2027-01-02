@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! OpenAI's Whisper, read from `.mim` files: speech into text.
 
 use super::{Mel, MelSpectrogram};
@@ -474,15 +488,15 @@ impl Transcript {
 /// OpenAI's Whisper, which turns speech into text: tiny to large,
 /// English-only or multilingual.
 ///
-/// mimir's `mim-import` writes such files from Hugging Face checkpoints.
+/// Go mimir's `mim-import` writes such files from Hugging Face checkpoints.
 /// Sound of any length is cut into windows of 30 seconds. Once it has
 /// transcribed a window, listening and decoding allocate nothing: only the
 /// text that is returned is new.
 ///
 /// ```no_run
-/// use ferrostat::audio::{Clip, Speech, Whisper};
+/// use mimir::audio::{Clip, Speech, Whisper};
 ///
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// let mut m = Whisper::open("whisper-base.mim")?;
 /// let wav = std::fs::read("talk.wav").unwrap_or_default();
 /// let clip = Clip::read_wav(&wav)?.resample(16_000)?;

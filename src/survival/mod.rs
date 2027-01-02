@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Survival analysis: how long until an event happens, from rows watched
 //! for different lengths of time, some of which had not had the event when
 //! watching stopped (they are *censored*).
@@ -14,7 +28,7 @@
 //! | [`RandomSurvivalForest`] | log-rank random forests, Nelson–Aalen leaves | randomForestSRC, scikit-survival |
 //!
 //! ```
-//! use ferrostat::survival::KaplanMeier;
+//! use mimir::survival::KaplanMeier;
 //!
 //! let time = [1.0, 2.0, 2.0, 3.0, 4.0, 5.0];
 //! let event = [true, true, false, true, false, true];

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! The `_par` resampling functions give bit-identical results to the
 //! serial ones for any thread count, never allocate once warmed up, and
 //! report a runner that skips work instead of returning garbage.
@@ -7,8 +21,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use ferrostat::random::Rng;
-use ferrostat::resampling::*;
+use mimir::random::Rng;
+use mimir::resampling::*;
 
 struct Counting;
 
@@ -101,12 +115,8 @@ fn mean(s: &[f64]) -> f64 {
 }
 
 fn median(s: &mut [f64]) -> f64 {
-    ferrostat::descriptive::quantile_in_place(
-        s,
-        0.5,
-        ferrostat::descriptive::QuantileMethod::Linear,
-    )
-    .unwrap()
+    mimir::descriptive::quantile_in_place(s, 0.5, mimir::descriptive::QuantileMethod::Linear)
+        .unwrap()
 }
 
 fn diff(a: &mut [f64], b: &mut [f64]) -> f64 {
@@ -309,7 +319,7 @@ fn errors_cross_threads_and_lazy_runners_are_caught() {
 #[test]
 fn warmed_up_parallel_calls_never_allocate() {
     // The runner runs participants in turn on this thread, so the counter
-    // sees every allocation ferrostat makes.
+    // sees every allocation mimir makes.
     let x = data(500, 9);
     let y = data(500, 10);
     let exec = Budget { max: 4, count: 4 };

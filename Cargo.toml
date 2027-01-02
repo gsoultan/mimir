@@ -1,14 +1,15 @@
 [package]
-name = "ferrostat"
-version = "0.1.0"
+name = "mimir"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.100"
-description = "Statistics and machine learning for Rust, written from scratch: fast, allocation-free, multi-core."
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/gsoultan/ferrostat"
+description = "Machine learning and statistics for Rust, written from scratch: tables, networks, language models, pictures."
+license = "Apache-2.0"
+repository = "https://github.com/gsoultan/mimir"
 readme = "README.md"
-keywords = ["statistics", "math", "linear-algebra", "probability", "machine-learning"]
+keywords = ["machine-learning", "neural-network", "gradient-boosting", "statistics", "llm"]
 categories = ["mathematics", "science", "algorithms"]
+publish = false
 
 [dependencies]
 # The only dependencies, both approved by the maintainer.
@@ -23,7 +24,7 @@ mim = { git = "https://github.com/gsoultan/mimir-model", rev = "cd6ce982bf247a79
 all-features = true
 
 [features]
-# Arbitrary-precision floating point (`ferrostat::bigfloat`). Pure Rust,
+# Arbitrary-precision floating point (`mimir::bigfloat`). Pure Rust,
 # no dependencies, off by default.
 bigfloat = []
 

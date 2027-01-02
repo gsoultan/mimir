@@ -1,10 +1,24 @@
-//! The float kernels of mimir's CPU backend, operation for operation.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! The float kernels of Go mimir's CPU backend, operation for operation.
 //!
-//! mimir computes `exp2` with its own table-driven kernel and `log2` and
+//! Go mimir computes `exp2` with its own table-driven kernel and `log2` and
 //! `sin` with Go's `math` package, in `f64`, rounding the result to `f32`.
 //! The functions here repeat those computations step by step (Rust never
 //! fuses a multiply and an add, and neither does Go on x86-64), so an
-//! element computed here has the bits mimir gives it.
+//! element computed here has the bits Go mimir gives it.
 
 /// `2^(j/64)` for `j` in `0..64`, as Go's `math.Exp2` rounds them.
 const EXP2_TABLE: [u64; 64] = [
@@ -83,7 +97,7 @@ const EXP2_COEF: [f64; 4] = [
     9.618_129_107_628_477e-3,
 ];
 
-/// `2^x`, as mimir's `exp2f`.
+/// `2^x`, as Go mimir's `exp2f`.
 #[inline(always)]
 #[allow(
     clippy::cast_possible_truncation,
@@ -389,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn kernels_have_the_bits_of_mimirs() {
+    fn kernels_have_the_bits_of_go_mimirs() {
         assert_eq!(hash(|a, _| exp2(a)), 0xdb37ca7d1677bd7b);
         assert_eq!(hash(|a, _| log2(a)), 0x61d488df9e146e88);
         assert_eq!(hash(|a, _| sin(a)), 0x9271abcfbe4319e9);

@@ -1,10 +1,24 @@
-//! The lazy engine against mimir, against itself without fusion, and at
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! The lazy engine against Go mimir, against itself without fusion, and at
 //! its edges.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
-use ferrostat::engine::{DType, Engine, Lazy};
-use ferrostat::Result;
+use mimir::engine::{DType, Engine, Lazy};
+use mimir::Result;
 
 fn hash(v: &[f32]) -> u64 {
     v.iter().fold(0xcbf2_9ce4_8422_2325, |h, v| {
@@ -42,7 +56,7 @@ const FUNS: [(&str, Fun); 15] = [
     }),
 ];
 
-/// Runs `f` on mimir's test input; returns its value and the gradient of
+/// Runs `f` on Go mimir's test input; returns its value and the gradient of
 /// its product with fixed weights.
 fn both(f: Fun) -> (Vec<f32>, Vec<f32>) {
     let mut g = Engine::new();
@@ -58,7 +72,7 @@ fn both(f: Fun) -> (Vec<f32>, Vec<f32>) {
 }
 
 #[test]
-fn values_and_gradients_have_the_bits_of_mimirs() {
+fn values_and_gradients_have_the_bits_of_go_mimirs() {
     let mut wrong = Vec::new();
     for (name, f) in FUNS {
         let (y, d) = both(f);
@@ -73,7 +87,7 @@ fn values_and_gradients_have_the_bits_of_mimirs() {
 }
 
 /// A product rounds once per multiply and add where the CPU can, so its last
-/// bits differ from mimir's portable kernel's; it is held to the definition.
+/// bits differ from Go mimir's portable kernel's; it is held to the definition.
 #[test]
 fn a_product_and_its_gradient_match_the_definition() {
     let f: Fun = |g, x| {
@@ -143,7 +157,7 @@ impl Mlp {
         g.cross_entropy(o, y)
     }
 
-    /// mimir's AdamW, with its constants rounded as it rounds them.
+    /// Go mimir's AdamW, with its constants rounded as it rounds them.
     fn adamw(&self, g: &mut Engine, grads: &[Lazy], step: i32, lr: f64) -> Result<()> {
         let (b1, b2) = (0.9f64, 0.999f64);
         let (c1, c2) = (1.0 - b1.powi(step), 1.0 - b2.powi(step));
@@ -171,7 +185,7 @@ impl Mlp {
 }
 
 #[test]
-fn an_mlp_trains_as_mimirs_does() {
+fn an_mlp_trains_as_go_mimirs_does() {
     let mut g = Engine::new();
     let net = Mlp::new(&mut g, [20, 32, 5]);
     let x = g.randn(1, &[64, 20]).unwrap();
@@ -555,7 +569,7 @@ fn many_inputs_split_into_programs() {
 }
 
 #[test]
-fn random_numbers_are_mimirs() {
+fn random_numbers_are_go_mimirs() {
     let mut g = Engine::new();
     let u = g.rand(0x0123_4567_89ab_cdef, &[1_000_003]).unwrap();
     let n = g.randn(0x0123_4567_89ab_cdef, &[1_000_003]).unwrap();
@@ -564,7 +578,7 @@ fn random_numbers_are_mimirs() {
     assert_eq!(hash(g.read(n).unwrap()), 0xd182_7990_9e2c_3d1c);
 }
 
-/// From mimir's CPU backend, its portable kernels.
+/// From Go mimir's CPU backend, its portable kernels.
 const GOLD: [(&str, u64); 30] = [
     ("exp", 0xc9c03561360cc1f5),
     ("dexp", 0x661db6125ba28d8d),

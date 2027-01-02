@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! k-nearest-neighbour classification and regression .
 
 use super::kdtree::KdTree;
@@ -24,7 +38,7 @@ pub enum Distance {
     Chebyshev,
     /// `(Σ |aᵢ − bᵢ|ᵖ)^(1/p)` for `p ≥ 1`.
     Minkowski(f64),
-    /// `1 − a·b / (|a| |b|)`, 1 where a vector is all zeros (mimir's
+    /// `1 − a·b / (|a| |b|)`, 1 where a vector is all zeros (Go mimir's
     /// `Cosine`). Not a metric: neighbours are found by looking at all
     /// points.
     Cosine,
@@ -502,8 +516,8 @@ macro_rules! builder {
 /// class count up to 64.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{KnnClassifier, Predict};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{KnnClassifier, Predict};
 ///
 /// let x = Matrix::from_rows(&[vec![0.0], vec![0.1], vec![0.2], vec![5.0], vec![5.1], vec![5.2]]).unwrap();
 /// let m = KnnClassifier::new().k(3).fit(&x, &[0, 0, 0, 1, 1, 1]).unwrap();
@@ -707,7 +721,7 @@ impl Predict for FittedKnnRegressor {
 }
 
 // ---------------------------------------------------------------------------
-// Files, with the tables of mimir's `neighbors`.
+// Files, with the tables of Go mimir's `neighbors`.
 
 /// How many more rows than asked for are measured again, as the first look
 /// rounds.
@@ -750,7 +764,7 @@ fn sums(b: &mut Builder, distance: Distance, x: V, table: V, (n, d): (usize, usi
 }
 
 /// One less the cosine of the angle from each row to each of `table`,
-/// `[rows, n]`; 1 from a row of zeros, as mimir's `neighbors` has it.
+/// `[rows, n]`; 1 from a row of zeros, as Go mimir's `neighbors` has it.
 fn cosines(b: &mut Builder, x: V, table: V) -> Result<V> {
     let dots = b.product_turned(x, table)?;
     let xx = b.two(Opcode::MUL, x, x)?;

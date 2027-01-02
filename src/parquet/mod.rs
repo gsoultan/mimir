@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Apache Parquet files: the subset that data science tools write by
-//! default (mimir's `io/parquet`), read a column chunk at a time so that
+//! default (Go mimir's `io/parquet`), read a column chunk at a time so that
 //! files of any size are read in little memory.
 //!
 //! Supported are flat schemas of required and optional columns of the
@@ -16,10 +30,10 @@
 //! There is no writer.
 //!
 //! ```no_run
-//! use ferrostat::parquet::File;
+//! use mimir::parquet::File;
 //!
 //! let file = File::open("train.parquet")?;
-//! let price = file.column("price").ok_or(ferrostat::StatError::EmptyInput)?;
+//! let price = file.column("price").ok_or(mimir::StatError::EmptyInput)?;
 //! let mut buf = [0f32; 4096];
 //! let mut sum = 0.0;
 //! for g in 0..file.groups() {
@@ -32,7 +46,7 @@
 //!         sum += buf[..n].iter().sum::<f32>();
 //!     }
 //! }
-//! # Ok::<(), ferrostat::StatError>(())
+//! # Ok::<(), mimir::StatError>(())
 //! ```
 
 mod bits;

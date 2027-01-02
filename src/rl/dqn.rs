@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Deep Q-learning (Mnih et al. 2015) with double-Q targets (van Hasselt
 //! et al. 2016), returns over several steps (Hessel et al. 2018) and a
 //! target network that follows slowly (Lillicrap et al. 2016).
@@ -11,7 +25,7 @@ use crate::tensor::{Tape, Var};
 
 /// [`train_dqn`]'s settings. These defaults learn `CartPole` with 35 of 36
 /// seeds; copies to the target network every 500 steps and rewards of one
-/// step, as mimir has them, did with 6.
+/// step, as Go mimir has them, did with 6.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DqnConfig {
     /// Environment steps (50 000).

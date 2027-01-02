@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Support vector machines: kernel SVC and SVR by SMO, and linear SVC by
 //! dual coordinate descent.
 
@@ -743,8 +757,8 @@ const DEFAULT: SvmParams = SvmParams {
 /// boundary.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{Predict, Svc};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{Predict, Svc};
 ///
 /// // XOR is not linearly separable; the RBF kernel separates it.
 /// let x = Matrix::from_rows(&[vec![0.0, 0.0], vec![0.0, 1.0], vec![1.0, 0.0], vec![1.0, 1.0]]).unwrap();
@@ -1337,8 +1351,8 @@ impl Predict for FittedSvc {
 /// `SVR` (libsvm), trained by the same SMO solver.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{Kernel, Predict, Svr};
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{Kernel, Predict, Svr};
 ///
 /// let x = Matrix::from_rows(&(0..20).map(|i| vec![i as f64]).collect::<Vec<_>>()).unwrap();
 /// let y: Vec<f64> = (0..20).map(|i| 2.0 * i as f64 + 1.0).collect();
@@ -1548,9 +1562,9 @@ pub enum SvcLoss {
 /// primal for the squared hinge when there are more rows than features.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{LinearSvc, Predict};
-/// use ferrostat::random::Rng;
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{LinearSvc, Predict};
+/// use mimir::random::Rng;
 ///
 /// let x = Matrix::from_rows(&[vec![0.0, 0.0], vec![1.0, 0.5], vec![0.5, 1.0], vec![4.0, 4.0], vec![5.0, 4.5], vec![4.5, 5.0]]).unwrap();
 /// let y = [0, 0, 0, 1, 1, 1];
@@ -2131,7 +2145,7 @@ impl Predict for FittedLinearSvc {
 }
 
 // ---------------------------------------------------------------------------
-// Files, with the tables of mimir's `svm`.
+// Files, with the tables of Go mimir's `svm`.
 
 const KERNELS: [&str; 4] = ["linear", "rbf", "poly", "sigmoid"];
 
@@ -2161,7 +2175,7 @@ fn describe(b: &mut Builder, m: Written<'_>) -> Result<V> {
     let (rows, k, kern) = (n.max(1), m.bias.len(), m.kern);
     let name = KERNELS.get(usize::from(kern.kind)).copied();
     if kern.kind == 2 && kern.degree == 0 {
-        // Of mimir's, the least power is 1.
+        // Of Go mimir's, the least power is 1.
         b.own();
     }
     b.shape(format!(
@@ -2420,9 +2434,9 @@ impl FittedSvc {
     }
 }
 
-/// Of mimir's files, those of two classes: its machines of more tell each
+/// Of Go mimir's files, those of two classes: its machines of more tell each
 /// class from the rest, which this one doesn't. Their support vectors are
-/// scaled as mimir scaled them, and come from rows that the file doesn't tell.
+/// scaled as Go mimir scaled them, and come from rows that the file doesn't tell.
 impl Restore for FittedSvc {
     fn restore(model: &Model) -> Result<Self> {
         let mut m = read(model)?;
@@ -2522,7 +2536,7 @@ impl FittedSvr {
     }
 }
 
-/// Of mimir's files, the support vectors are scaled as mimir scaled them, and
+/// Of Go mimir's files, the support vectors are scaled as Go mimir scaled them, and
 /// come from rows that the file doesn't tell.
 impl Restore for FittedSvr {
     fn restore(model: &Model) -> Result<Self> {
@@ -2549,9 +2563,9 @@ impl Restore for FittedSvr {
     }
 }
 
-/// A file has the tables of mimir's linear models, and its output the
+/// A file has the tables of Go mimir's linear models, and its output the
 /// decision value of each class, the largest of which is the row's: of two
-/// classes, `[0, decision value]`. mimir reads it as a classifier whose
+/// classes, `[0, decision value]`. Go mimir reads it as a classifier whose
 /// probabilities come from those.
 impl Describe for FittedLinearSvc {
     fn describe(&self, b: &mut Builder) -> Result<()> {

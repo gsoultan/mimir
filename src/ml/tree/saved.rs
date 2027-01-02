@@ -1,6 +1,20 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Trees as `.mim` files, and back.
 //!
-//! The tables are those of mimir's tree models: all trees' nodes one after
+//! The tables are those of Go mimir's tree models: all trees' nodes one after
 //! the other, a leaf leading to itself. The graph can't follow a row from
 //! node to node, for the format gathers the same columns for every row.
 //! Instead it asks every split of a level at once and passes on, from a
@@ -317,7 +331,7 @@ impl Grove<'_> {
         let t = Nodes::of(self)?;
         let walk = Walk::of(self, &t)?;
         if !walk.terms.is_empty() {
-            // mimir would read the trees and not see the lines.
+            // Go mimir would read the trees and not see the lines.
             b.own();
         }
         b.shape(self.shape(&t));
@@ -627,7 +641,7 @@ struct Read {
     classes: usize,
     link: Link,
     importances: Vec<f64>,
-    /// The score that anomalies are below, which mimir's files don't have.
+    /// The score that anomalies are below, which Go mimir's files don't have.
     offset: Option<f64>,
 }
 
@@ -1084,7 +1098,7 @@ forest!(FittedDecisionTreeRegressor, tree,);
 forest!(FittedRandomForestClassifier, trees, n_classes);
 forest!(FittedRandomForestRegressor, trees,);
 
-/// A file's output is mimir's score of how unusual a row is, from 0 to 1:
+/// A file's output is Go mimir's score of how unusual a row is, from 0 to 1:
 /// minus the score of [`FittedIsolationForest::score_samples_into`], so that
 /// anomalies are above minus the offset.
 impl Describe for FittedIsolationForest {
@@ -1110,7 +1124,7 @@ impl Describe for FittedIsolationForest {
     }
 }
 
-/// Of mimir's files, the offset is −0.5.
+/// Of Go mimir's files, the offset is −0.5.
 impl Restore for FittedIsolationForest {
     fn restore(model: &Model) -> Result<Self> {
         let r = Read::of(model)?;

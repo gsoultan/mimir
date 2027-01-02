@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Gaussian mixture models fitted by expectation–maximization.
 
 use super::{
@@ -39,9 +53,9 @@ pub enum CovarianceType {
 /// `O(n·k·d)` for diagonal ones, runs on all cores, and allocates nothing.
 ///
 /// ```
-/// use ferrostat::linalg::Matrix;
-/// use ferrostat::ml::{GaussianMixture, Predict};
-/// use ferrostat::random::Rng;
+/// use mimir::linalg::Matrix;
+/// use mimir::ml::{GaussianMixture, Predict};
+/// use mimir::random::Rng;
 ///
 /// let x = Matrix::from_rows(&[
 ///     vec![0.0, 0.1], vec![0.2, -0.1], vec![-0.1, 0.0], vec![0.1, 0.2],
@@ -641,7 +655,7 @@ impl PredictProba for FittedGaussianMixture {
 }
 
 // ---------------------------------------------------------------------------
-// Files, with the tables of mimir's `cluster` for diagonal covariances.
+// Files, with the tables of Go mimir's `cluster` for diagonal covariances.
 
 impl CovarianceType {
     const ALL: [(Self, &'static str); 4] = [
@@ -765,7 +779,7 @@ impl Describe for FittedGaussianMixture {
     }
 }
 
-/// Of mimir's files, the lower bound and the iterations are 0, and a column
+/// Of Go mimir's files, the lower bound and the iterations are 0, and a column
 /// that never varied is refused.
 impl Restore for FittedGaussianMixture {
     fn restore(model: &Model) -> Result<Self> {

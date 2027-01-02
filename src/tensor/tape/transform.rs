@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Function transforms on the tape: checkpointing, `vmap` and `scan`
-//! (mimir's `Checkpoint`, `VMap` and `Scan`). The derivative transforms
+//! (Go mimir's `Checkpoint`, `VMap` and `Scan`). The derivative transforms
 //! (`vjp`, `jvp`, `jacobian`, `hessian`) are in `tensor::transform`.
 
 use super::{bad, mismatch, Op, Tape, Var};
@@ -161,7 +175,7 @@ impl<T: Float> Tape<T> {
     }
 
     /// `f` mapped over index `i` of `axis` of every input, the results
-    /// stacked along `axis` (mimir's and JAX's `vmap`, by a loop: the
+    /// stacked along `axis` (Go mimir's and JAX's `vmap`, by a loop: the
     /// gradients flow through each call). Every input needs the same
     /// length along `axis`; at most 8 inputs.
     pub fn vmap(
@@ -191,7 +205,7 @@ impl<T: Float> Tape<T> {
 
     /// [`vmap`](Self::vmap) with an axis of its own for every input, for a
     /// function of several results, each stacked along its axis of
-    /// `out_axes` (mimir's `InAxes` and `OutAxes`).
+    /// `out_axes` (Go mimir's `InAxes` and `OutAxes`).
     pub fn vmap_axes(
         &mut self,
         inputs: &[Var],
@@ -247,7 +261,7 @@ impl<T: Float> Tape<T> {
         len.ok_or_else(|| bad("map over 1 to 8 inputs"))
     }
 
-    /// A loop over index `t` of `axis` of `xs` (mimir's `Scan`, JAX's
+    /// A loop over index `t` of `axis` of `xs` (Go mimir's `Scan`, JAX's
     /// `lax.scan`): `(carry, y_t) = step(carry, x_t)` from `init`, last
     /// index first if `reverse`. Returns the final carry and the `y_t`
     /// stacked along `axis` in index order. [`scan_every`](Self::scan_every)
@@ -291,7 +305,7 @@ impl<T: Float> Tape<T> {
     }
 
     /// [`scan`](Self::scan) that keeps the carry at every `every`-th step
-    /// and no value between (mimir's `ScanCheckpoint`): `backward` runs the
+    /// and no value between (Go mimir's `ScanCheckpoint`): `backward` runs the
     /// steps of one stretch again for its gradients, so that a sequence
     /// trains in the memory of `every` steps and one carry per stretch.
     /// `step` is given the slices of `xs` and all of `with`, such as

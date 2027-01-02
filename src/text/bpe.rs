@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Byte-pair encoding as GPT-2, CLIP and Whisper have it.
 
 use super::tokenizer::in_ranges;
@@ -281,7 +295,7 @@ impl Bpe {
 }
 
 /// Learns a vocabulary of at most `size` tokens, and its merges, for
-/// CLIP's tokenizer from `texts`, as CLIP's was learned (mimir's
+/// CLIP's tokenizer from `texts`, as CLIP's was learned (Go mimir's
 /// `clip.LearnVocab`): the 256 bytes as GPT-2 writes them, alone and
 /// ending a word (`</w>`), then the pairs that most often stand side by
 /// side in the texts' words ([`learn_merges`](super::learn_merges)), then
@@ -333,7 +347,7 @@ pub(crate) fn learn_clip_vocab<S: AsRef<str>>(
 
 /// The length of the first word of `s` as Whisper's teacher cuts words: a
 /// space and a run of letters, numbers or other symbols, or a run of
-/// spaces (mimir's `` ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+``).
+/// spaces (Go mimir's `` ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+``).
 fn first_piece(s: &str) -> usize {
     let lead = usize::from(s.starts_with(' '));
     let rest = &s[lead..];
@@ -353,7 +367,7 @@ fn first_piece(s: &str) -> usize {
 }
 
 /// Learns a byte-level vocabulary of at most `size` tokens and its merges
-/// for Whisper's teacher (mimir's `learnBytePieces`): the 256 bytes as
+/// for Whisper's teacher (Go mimir's `learnBytePieces`): the 256 bytes as
 /// GPT-2 writes them, then the pairs that most often stand side by side in
 /// the words of the texts, each after a space.
 pub(crate) fn learn_byte_pieces<S: AsRef<str>>(

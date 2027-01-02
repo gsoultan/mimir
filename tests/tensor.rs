@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Tensors and autograd: every gradient against central differences in
 //! `f64`, forward results against direct loops, and determinism across
 //! thread counts.
@@ -9,8 +23,8 @@
     clippy::cast_possible_wrap
 )]
 
-use ferrostat::random::Rng;
-use ferrostat::tensor::{Conv2d, Pool2d, Tape, Tensor, Var};
+use mimir::random::Rng;
+use mimir::tensor::{Conv2d, Pool2d, Tape, Tensor, Var};
 
 fn randn(dims: &[usize], seed: u64) -> Tensor<f64> {
     Tensor::randn(dims, &mut Rng::seed_from_u64(seed)).unwrap()
@@ -70,7 +84,7 @@ fn grad_check(name: &str, inputs: &[Tensor<f64>], f: impl Fn(&mut Tape<f64>, &[V
 fn unary_gradients() {
     let x = randn(&[3, 4], 1);
     let p = positive(&[3, 4], 2);
-    type F = fn(&mut Tape<f64>, Var) -> ferrostat::Result<Var>;
+    type F = fn(&mut Tape<f64>, Var) -> mimir::Result<Var>;
     let all: &[(&str, F)] = &[
         ("neg", |t, a| t.neg(a)),
         ("abs", |t, a| t.abs(a)),

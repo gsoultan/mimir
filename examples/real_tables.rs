@@ -1,4 +1,18 @@
-//! Boosted trees on the real tables that `benches/mimir/real.py` makes:
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Boosted trees on the real tables that `benches/others/real.py` makes:
 //!
 //! `cargo run --release --example real_tables -- DIR [rounds=N] [rate=R] [patience=N]`
 //!
@@ -7,12 +21,12 @@
 //! written are those of `real.py run`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::{
+use mimir::linalg::Matrix;
+use mimir::ml::{
     Category, GradientBoostingClassifier, GradientBoostingRegressor, MlpClassifier, MlpRegressor,
     Predict, PredictProba, RandomForestClassifier, RandomForestRegressor,
 };
-use ferrostat::random::Rng;
+use mimir::random::Rng;
 use std::time::Instant;
 
 /// Processor seconds of this process (Linux).
@@ -52,8 +66,8 @@ fn main() {
     let model = args[1..].iter().find_map(|a| a.strip_prefix("model="));
     let model = model.unwrap_or("trees");
     let name = match model {
-        "trees" => "ferrostat".to_owned(),
-        _ => format!("ferrostat {model}"),
+        "trees" => "mimir".to_owned(),
+        _ => format!("mimir {model}"),
     };
     let mut files: Vec<_> = (std::fs::read_dir(&args[0]).unwrap())
         .map(|f| f.unwrap().path())
@@ -75,7 +89,7 @@ fn main() {
             part(a, b).unwrap(),
             part(b, n).unwrap(),
         );
-        // Codes above 255 are amounts to ferrostat.
+        // Codes above 255 are amounts to mimir.
         let most = |j: usize| x.iter().skip(j).step_by(d).fold(0.0f64, |m, v| m.max(*v));
         let categories: Vec<Category> = (0..d)
             .filter(|&j| count(5 + j) == 1 && most(j) < 255.0)

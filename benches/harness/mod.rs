@@ -1,4 +1,18 @@
-//! A tiny benchmark harness built only on `std`, so ferrostat has no
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! A tiny benchmark harness built only on `std`, so mimir has no
 //! third-party crates, not even as dev-dependencies.
 //!
 //! Each benchmark warms up, picks an iteration count that makes one sample
@@ -9,6 +23,8 @@
 //! Usage: `cargo bench` runs everything; `cargo bench -- median` runs only
 //! benchmarks whose name contains `median`. Without `--bench` (for example
 //! under `cargo test --benches`), each benchmark runs once as a smoke test.
+//! `MIMIR_BENCH_MS=200` takes samples for 200 milliseconds in place of a
+//! second, which is enough where `ci/benchpair.sh` runs each several times.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -23,6 +39,7 @@ pub struct Bencher {
     filter: Option<String>,
     measure: bool,
     group: String,
+    time: Duration,
 }
 
 impl Bencher {
@@ -41,6 +58,10 @@ impl Bencher {
             filter,
             measure,
             group: String::new(),
+            time: std::env::var("MIMIR_BENCH_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .map_or(MEASURE, Duration::from_millis),
         }
     }
 
@@ -63,9 +84,11 @@ impl Bencher {
         }
 
         // Warm up and estimate the cost of one call.
+        let warm_up = WARM_UP.min(self.time / 4);
+        let least = if self.time < MEASURE { 3 } else { MIN_SAMPLES };
         let start = Instant::now();
         let mut calls: u64 = 0;
-        while start.elapsed() < WARM_UP {
+        while calls == 0 || start.elapsed() < warm_up {
             black_box(f());
             calls += 1;
         }
@@ -75,7 +98,7 @@ impl Bencher {
         // Measure.
         let mut samples = Vec::new();
         let start = Instant::now();
-        while samples.len() < MIN_SAMPLES || start.elapsed() < MEASURE {
+        while samples.len() < least || start.elapsed() < self.time {
             let t = Instant::now();
             for _ in 0..iters {
                 black_box(f());

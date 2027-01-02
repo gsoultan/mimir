@@ -1,21 +1,35 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Trains one model across processes, each with its share of the rows of
-//! `against_mimir`'s tables, linked by TCP.
+//! `against_others`'s tables, linked by TCP.
 //!
 //! ```text
-//! cargo run --release --example against_mimir -- make DIR
+//! cargo run --release --example against_others -- make DIR
 //! cargo run --release --example group -- DIR MEMBERS [TABLE,TABLE...]
 //! ```
 //!
 //! The members run on this machine and share its cores out evenly. Every
 //! line is the library, the table, the model, the seconds from when all
 //! have their rows to when the last has the model, and the error against
-//! the truth, as in `against_mimir`.
+//! the truth, as in `against_others`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::cast_precision_loss)]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
 use std::net::{SocketAddr, TcpListener};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -115,7 +129,7 @@ fn main() {
                 assert_eq!(p.len(), t.truth.len());
                 let off = p.iter().zip(&t.truth).map(|(p, t)| (p - t).powi(2));
                 let error = off.sum::<f64>() / p.len() as f64;
-                println!("ferrostat\t{table}\t{model}\t{secs:.3}\t{error:.6}");
+                println!("mimir\t{table}\t{model}\t{secs:.3}\t{error:.6}");
             }
         }
         return;

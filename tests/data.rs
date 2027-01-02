@@ -1,12 +1,26 @@
-//! Batches: their order against mimir's, and every source of them.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Batches: their order against Go mimir's, and every source of them.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::data::{
+use mimir::data::{
     mnist, read_csv, read_idx, Classes, CsvShards, Dataset, Labels, ParquetShards, Rows, Slices,
     Source, Stats, Stream, Synthetic, Targets, Tensors,
 };
-use ferrostat::tensor::Tensor;
-use ferrostat::{Result, StatError};
+use mimir::tensor::Tensor;
+use mimir::{Result, StatError};
 use std::path::PathBuf;
 
 /// A directory that is removed at the end.
@@ -14,7 +28,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(name: &str) -> Self {
-        let d = std::env::temp_dir().join(format!("ferrostat-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("mimir-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         Dir(d)
     }
@@ -65,7 +79,7 @@ fn hash(d: &mut impl Dataset, epoch: u64) -> (usize, u64) {
 }
 
 #[test]
-fn streams_give_the_batches_of_mimir() {
+fn streams_give_the_batches_of_go_mimir() {
     let s = Synthetic::new(20_000, 5, 7, 3);
     for threads in [1, 3, 4, 9] {
         let new = || Stream::new(s.clone()).batch(64).prefetch(threads);
@@ -131,7 +145,7 @@ fn streams_give_the_batches_of_mimir() {
 }
 
 #[test]
-fn tensors_give_the_batches_of_mimir() {
+fn tensors_give_the_batches_of_go_mimir() {
     let x = Tensor::from_vec(&[10, 1], (0..10u8).map(f32::from).collect()).unwrap();
     let classes: Vec<usize> = (0..10).collect();
     let a = Tensors::new(x.clone(), x.clone()).unwrap();

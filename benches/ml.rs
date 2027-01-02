@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Benchmarks for the machine learning estimators on big tables: one
 //! million rows of 20 features in release builds (`cargo bench --bench ml`),
 //! ten thousand under `cargo test --benches` (debug smoke test).
@@ -6,10 +20,10 @@ use std::hint::black_box;
 
 mod harness;
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
 use harness::Bencher;
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
 
 const ROWS: usize = if cfg!(debug_assertions) {
     10_000
@@ -151,7 +165,7 @@ fn main() {
             AgglomerativeClustering::new(8).fit(black_box(&h))
         });
         b.run("silhouette_10k", h_n as u64, || {
-            ferrostat::metrics::silhouette_score(black_box(&h), &y[..h_n])
+            mimir::metrics::silhouette_score(black_box(&h), &y[..h_n])
         });
     }
 
@@ -173,17 +187,17 @@ fn main() {
     let s_time: Vec<f64> = t.iter().map(|v| (v.abs() * 10.0).ceil() + 1.0).collect();
     let s_event: Vec<bool> = (0..ROWS).map(|i| i % 4 != 0).collect();
     b.run("kaplan_meier", rows, || {
-        ferrostat::survival::KaplanMeier::new().fit(black_box(&s_time), &s_event)
+        mimir::survival::KaplanMeier::new().fit(black_box(&s_time), &s_event)
     });
     b.run("concordance_index", rows, || {
-        ferrostat::survival::concordance_index(black_box(&s_time), &s_event, &t)
+        mimir::survival::concordance_index(black_box(&s_time), &s_event, &t)
     });
     b.run("cox_ph", rows, || {
-        ferrostat::survival::CoxPh::new().fit(black_box(&x), &s_time, &s_event)
+        mimir::survival::CoxPh::new().fit(black_box(&x), &s_time, &s_event)
     });
     if let Ok(h) = Matrix::from_vec(h_n, FEATURES, x.as_slice()[..h_n * FEATURES].to_vec()) {
         b.run("random_survival_forest_100_10k", h_n as u64, || {
-            ferrostat::survival::RandomSurvivalForest::new(100).fit(
+            mimir::survival::RandomSurvivalForest::new(100).fit(
                 black_box(&h),
                 &s_time[..h_n],
                 &s_event[..h_n],
@@ -208,7 +222,7 @@ fn main() {
         ei[e] = a.min(c) as usize;
     }
     b.run("als_32_factors_15_iters", events as u64, || {
-        ferrostat::recommend::Als::new(32).fit(
+        mimir::recommend::Als::new(32).fit(
             n_users,
             n_items,
             black_box(&eu),
@@ -230,7 +244,7 @@ fn main() {
         })
         .collect();
     b.run("apriori_1k_items_support_0.001", rows, || {
-        ferrostat::rules::Apriori::new()
+        mimir::rules::Apriori::new()
             .min_support(0.001)
             .min_confidence(0.1)
             .fit(black_box(&baskets))
@@ -242,7 +256,7 @@ fn main() {
         .map(|i| 100.0 + 0.01 * i as f64 + 10.0 * ((i % 7) as f64) + t[i])
         .collect();
     b.run("holt_winters_weekly_100k", long.len() as u64, || {
-        ferrostat::forecast::HoltWinters::new()
+        mimir::forecast::HoltWinters::new()
             .season(7)
             .fit(black_box(&long))
     });
@@ -258,7 +272,7 @@ fn main() {
         "global_forecaster_1k_series_x_365",
         (n_series * 365) as u64,
         || {
-            ferrostat::forecast::GlobalForecaster::new().season(7).fit(
+            mimir::forecast::GlobalForecaster::new().season(7).fit(
                 black_box(&daily),
                 None,
                 &mut Rng::seed_from_u64(3),
@@ -274,7 +288,7 @@ fn main() {
     .ok();
     if let Some(xa) = &xa {
         b.run("automl_classifier_6_trials_100k", auto_rows as u64, || {
-            ferrostat::automl::AutoMl::new()
+            mimir::automl::AutoMl::new()
                 .trials(6)
                 .search_classifier(black_box(xa), &y[..auto_rows])
         });
@@ -287,7 +301,7 @@ fn main() {
             cov[(i, j)] = if i == j { 2.0 } else { 0.1 };
         }
     }
-    if let Ok(mvn) = ferrostat::distributions::MultivariateNormal::new(&[0.0; FEATURES], &cov) {
+    if let Ok(mvn) = mimir::distributions::MultivariateNormal::new(&[0.0; FEATURES], &cov) {
         let mut dens = vec![0.0; ROWS];
         b.run("mvn_ln_pdf_rows_d20", rows, || {
             mvn.ln_pdf_rows(black_box(&x), &mut dens)
@@ -302,15 +316,15 @@ fn main() {
         });
     }
     let weights: Vec<f64> = (0..1000).map(|k| (k % 17) as f64 + 0.5).collect();
-    if let Ok(cat) = ferrostat::distributions::Categorical::new(&weights) {
-        use ferrostat::distributions::Discrete;
+    if let Ok(cat) = mimir::distributions::Categorical::new(&weights) {
+        use mimir::distributions::Discrete;
         let mut draws = vec![0u64; ROWS];
         let mut rng = Rng::seed_from_u64(6);
         b.run("categorical_sample_k1000", rows, || {
             cat.fill(&mut rng, black_box(&mut draws))
         });
     }
-    if let Ok(dir) = ferrostat::distributions::Dirichlet::new(&[0.5; FEATURES]) {
+    if let Ok(dir) = mimir::distributions::Dirichlet::new(&[0.5; FEATURES]) {
         let mut draw = [0.0; FEATURES];
         let mut rng = Rng::seed_from_u64(7);
         b.run("dirichlet_sample_k20", rows, || {
@@ -323,7 +337,7 @@ fn main() {
 
     b.group("tensor");
     {
-        use ferrostat::tensor::{Conv2d, Tape, Tensor};
+        use mimir::tensor::{Conv2d, Tape, Tensor};
         let mut rng = Rng::seed_from_u64(11);
         let n = if cfg!(debug_assertions) { 128 } else { 1024 };
         let a = Tensor::<f32>::randn(&[n, n], &mut rng).ok();
@@ -389,7 +403,7 @@ fn main() {
             b.run("conv3d_fwd_bwd_8x4x16x32x32_8", 8, || {
                 tape.reset();
                 let iv = tape.input(&vol)?;
-                let c = tape.conv3d(iv, k3, ferrostat::tensor::Conv3d::new(1, 1))?;
+                let c = tape.conv3d(iv, k3, mimir::tensor::Conv3d::new(1, 1))?;
                 let l = tape.mean_all(c)?;
                 tape.backward(l)
             });
@@ -441,7 +455,7 @@ fn main() {
     }
 
     {
-        use ferrostat::tensor::{Tape, Tensor};
+        use mimir::tensor::{Tape, Tensor};
         let mut rng = Rng::seed_from_u64(13);
         // 256 signals of 4096 (radix 2) and of 4095 (Bluestein) samples.
         let (rows, len) = if cfg!(debug_assertions) {
@@ -478,9 +492,9 @@ fn main() {
 
     b.group("product");
     {
-        // mimir's BenchmarkSGEMM sizes, and a decoding step's row, in
+        // Go mimir's BenchmarkSGEMM sizes, and a decoding step's row, in
         // the lazy engine.
-        let mut g = ferrostat::engine::Engine::new();
+        let mut g = mimir::engine::Engine::new();
         for (m, k, n) in [
             (64, 64, 64),
             (256, 256, 256),
@@ -499,7 +513,7 @@ fn main() {
                 b.run(
                     &format!("matmul_{m}x{k}x{n}"),
                     (2 * m * k * n) as u64,
-                    || -> ferrostat::Result<()> {
+                    || -> mimir::Result<()> {
                         let at = g.mark();
                         let z = g.matmul(x, y)?;
                         g.realize(&[x, y, z])?;
@@ -512,9 +526,9 @@ fn main() {
 
     b.group("quant");
     {
-        // Products by block-quantized weights, mimir's BenchmarkQMatMul
+        // Products by block-quantized weights, Go mimir's BenchmarkQMatMul
         // sizes: a decoding step (one row) and a prompt (64 rows).
-        use ferrostat::tensor::quant::{qmatmul, QMatrix, QScratch, QType};
+        use mimir::tensor::quant::{qmatmul, QMatrix, QScratch, QType};
         let mut rng = Rng::seed_from_u64(17);
         let (n, k) = if cfg!(debug_assertions) {
             (64, 256)
@@ -545,16 +559,16 @@ fn main() {
         }
         let mut bytes = vec![0u8; QType::Q4K.bytes(n * k).unwrap_or(0)];
         b.run("quantize_q4_K_4m", (n * k) as u64, || {
-            ferrostat::tensor::quant::quantize(QType::Q4K, &w, &mut bytes)
+            mimir::tensor::quant::quantize(QType::Q4K, &w, &mut bytes)
         });
     }
 
     b.group("conv");
     {
-        // mimir's BenchmarkConv2d: a layer's forward pass and the gradients
+        // Go mimir's BenchmarkConv2d: a layer's forward pass and the gradients
         // of its weights and, but for a network's first layer, its input,
         // at the shapes of a small CNN and of ResNet-18.
-        use ferrostat::engine::{Engine, Window};
+        use mimir::engine::{Engine, Window};
         let mut g = Engine::new();
         for (name, [n, c, o, size, k], stride, first) in [
             ("cnn_conv1", [128, 1, 32, 28, 3], 1, true),
@@ -584,7 +598,7 @@ fn main() {
                 .and_then(|t| g.realize(&t).map(|()| t));
             if let Ok([x, w]) = made {
                 let mut d = Vec::new();
-                b.run(name, flops as u64, || -> ferrostat::Result<()> {
+                b.run(name, flops as u64, || -> mimir::Result<()> {
                     let at = g.mark();
                     let y = g.conv(x, w, None, opts)?;
                     let y2 = g.mul(y, y)?;
@@ -600,11 +614,11 @@ fn main() {
 
     b.group("whole");
     {
-        // The shapes of mimir's BenchmarkScan, BenchmarkLinalg,
+        // The shapes of Go mimir's BenchmarkScan, BenchmarkLinalg,
         // BenchmarkArgsort, BenchmarkFFT, BenchmarkSpecialFunctions and
         // BenchmarkAttention.
-        use ferrostat::engine::{Attention, Engine, Lazy};
-        type Run<'a> = &'a dyn Fn(&mut Engine, &[Lazy]) -> ferrostat::Result<Lazy>;
+        use mimir::engine::{Attention, Engine, Lazy};
+        type Run<'a> = &'a dyn Fn(&mut Engine, &[Lazy]) -> mimir::Result<Lazy>;
         let mut g = Engine::new();
         let small = |n: usize| if cfg!(debug_assertions) { n.min(16) } else { n };
         let mut go = |name: &str, shapes: &[&[usize]], spd: bool, uniform: bool, f: Run<'_>| {
@@ -626,11 +640,11 @@ fn main() {
                 }
                 g.realize(&[x])?;
                 xs.push(x);
-                Ok::<_, ferrostat::StatError>(())
+                Ok::<_, mimir::StatError>(())
             });
             let n: usize = shapes[0].iter().map(|&n| small(n)).product();
             if made.is_ok() {
-                b.run(name, n as u64, || -> ferrostat::Result<()> {
+                b.run(name, n as u64, || -> mimir::Result<()> {
                     let at = g.mark();
                     let y = f(&mut g, &xs)?;
                     g.realize(&[y])?;
@@ -738,17 +752,17 @@ fn main() {
 
     b.group("engine");
     {
-        // One training step of mimir's BenchmarkStepOverhead/mlp: a
+        // One training step of Go mimir's BenchmarkStepOverhead/mlp: a
         // 784-256-10 MLP, 128 rows, cross-entropy and AdamW, building the
         // graph, differentiating it and replaying its plan. The tiny
         // model's kernels take next to nothing: its time is the engine's.
-        use ferrostat::engine::Engine;
+        use mimir::engine::Engine;
         for (name, [a, h, c], n) in [
             ("mlp_step_784_256_10_batch_128", [784, 256, 10], 128usize),
             ("mlp_step_overhead_4_4_4_batch_4", [4, 4, 4], 4),
         ] {
             let mut g = Engine::new();
-            let setup = |g: &mut Engine| -> ferrostat::Result<_> {
+            let setup = |g: &mut Engine| -> mimir::Result<_> {
                 let mut state = Vec::new();
                 for (i, s) in [&[a, h][..], &[h], &[h, c], &[c]].into_iter().enumerate() {
                     let r = g.randn(i as u64, s)?;
@@ -766,7 +780,7 @@ fn main() {
             if let Ok((state, x, y)) = setup(&mut g) {
                 let params: Vec<_> = state.iter().map(|s| s[0]).collect();
                 let mut grads = Vec::new();
-                b.run(name, n as u64, || -> ferrostat::Result<()> {
+                b.run(name, n as u64, || -> mimir::Result<()> {
                     let at = g.mark();
                     let z = g.matmul(x, params[0])?;
                     let z = g.add(z, params[1])?;
@@ -804,7 +818,7 @@ fn main() {
     {
         // The same benchmark's CNN: two convolutions with pooling and two
         // layers, 128 images of 28 × 28.
-        use ferrostat::engine::{Engine, Lazy, Window};
+        use mimir::engine::{Engine, Lazy, Window};
         let small = cfg!(debug_assertions);
         let n = if small { 4 } else { 128usize };
         let mut g = Engine::new();
@@ -816,7 +830,7 @@ fn main() {
             stride: 2,
             ..Window::default()
         };
-        let setup = |g: &mut Engine| -> ferrostat::Result<_> {
+        let setup = |g: &mut Engine| -> mimir::Result<_> {
             let mut state: Vec<[Lazy; 3]> = Vec::new();
             for (i, s) in [
                 &[32, 1, 3, 3][..],
@@ -846,56 +860,52 @@ fn main() {
         if let Ok((state, x, y)) = setup(&mut g) {
             let p: Vec<_> = state.iter().map(|s| s[0]).collect();
             let mut grads = Vec::new();
-            b.run(
-                "cnn_step_batch_128",
-                n as u64,
-                || -> ferrostat::Result<()> {
-                    let at = g.mark();
-                    let mut z = x;
-                    for l in 0..2 {
-                        z = g.conv(z, p[2 * l], Some(p[2 * l + 1]), same)?;
-                        z = g.relu(z)?;
-                        z = g.max_pool(z, &[2, 2], halved)?;
-                    }
-                    let z = g.reshape(z, &[n, 64 * 49])?;
-                    let z = g.matmul(z, p[4])?;
-                    let z = g.add(z, p[5])?;
-                    let z = g.relu(z)?;
-                    let z = g.matmul(z, p[6])?;
-                    let z = g.add(z, p[7])?;
-                    let l = g.cross_entropy(z, y)?;
-                    g.grad_into(l, &p, &mut grads)?;
-                    for (&[p, m, v], &d) in state.iter().zip(&grads) {
-                        let q = g.mul_scalar(p, 0.999_99)?;
-                        let m1 = g.mul_scalar(m, 0.9)?;
-                        let d1 = g.mul_scalar(d, 0.1)?;
-                        let m1 = g.add(m1, d1)?;
-                        let v1 = g.mul_scalar(v, 0.999)?;
-                        let d2 = g.mul(d, d)?;
-                        let d2 = g.mul_scalar(d2, 0.001)?;
-                        let v1 = g.add(v1, d2)?;
-                        let r = g.sqrt(v1)?;
-                        let r = g.mul_scalar(r, 1.5)?;
-                        let r = g.add_scalar(r, 1e-8)?;
-                        let u = g.div(m1, r)?;
-                        let u = g.mul_scalar(u, 1e-3)?;
-                        let q = g.sub(q, u)?;
-                        g.assign(p, q)?;
-                        g.assign(m, m1)?;
-                        g.assign(v, v1)?;
-                    }
-                    g.realize(&[l])?;
-                    g.release(at)
-                },
-            );
+            b.run("cnn_step_batch_128", n as u64, || -> mimir::Result<()> {
+                let at = g.mark();
+                let mut z = x;
+                for l in 0..2 {
+                    z = g.conv(z, p[2 * l], Some(p[2 * l + 1]), same)?;
+                    z = g.relu(z)?;
+                    z = g.max_pool(z, &[2, 2], halved)?;
+                }
+                let z = g.reshape(z, &[n, 64 * 49])?;
+                let z = g.matmul(z, p[4])?;
+                let z = g.add(z, p[5])?;
+                let z = g.relu(z)?;
+                let z = g.matmul(z, p[6])?;
+                let z = g.add(z, p[7])?;
+                let l = g.cross_entropy(z, y)?;
+                g.grad_into(l, &p, &mut grads)?;
+                for (&[p, m, v], &d) in state.iter().zip(&grads) {
+                    let q = g.mul_scalar(p, 0.999_99)?;
+                    let m1 = g.mul_scalar(m, 0.9)?;
+                    let d1 = g.mul_scalar(d, 0.1)?;
+                    let m1 = g.add(m1, d1)?;
+                    let v1 = g.mul_scalar(v, 0.999)?;
+                    let d2 = g.mul(d, d)?;
+                    let d2 = g.mul_scalar(d2, 0.001)?;
+                    let v1 = g.add(v1, d2)?;
+                    let r = g.sqrt(v1)?;
+                    let r = g.mul_scalar(r, 1.5)?;
+                    let r = g.add_scalar(r, 1e-8)?;
+                    let u = g.div(m1, r)?;
+                    let u = g.mul_scalar(u, 1e-3)?;
+                    let q = g.sub(q, u)?;
+                    g.assign(p, q)?;
+                    g.assign(m, m1)?;
+                    g.assign(v, v1)?;
+                }
+                g.realize(&[l])?;
+                g.release(at)
+            });
         }
     }
 
     b.group("nn");
     {
         // GCN and GAT over 100 000 nodes and 1 000 000 edges, 32 features.
-        use ferrostat::nn::{GatConv, GcnConv, Graph};
-        use ferrostat::tensor::{Tape, Tensor};
+        use mimir::nn::{GatConv, GcnConv, Graph};
+        use mimir::tensor::{Tape, Tensor};
         let mut rng = Rng::seed_from_u64(16);
         let (n, e) = if cfg!(debug_assertions) {
             (100, 1000)
@@ -923,9 +933,9 @@ fn main() {
         }
     }
     {
-        use ferrostat::nn::optim::Optimizer;
-        use ferrostat::nn::{Cell, Module, Recurrent, TransformerBlock};
-        use ferrostat::tensor::{Tape, Tensor};
+        use mimir::nn::optim::Optimizer;
+        use mimir::nn::{Cell, Module, Recurrent, TransformerBlock};
+        use mimir::tensor::{Tape, Tensor};
         let mut rng = Rng::seed_from_u64(12);
         let big = !cfg!(debug_assertions);
         // One AdamW step over a million parameters.
@@ -976,8 +986,8 @@ fn main() {
         // ResNet-18 (small stem) forward and backward on 32 pictures 3×32×32.
         let bs = if big { 32 } else { 2 };
         let mut tape = Tape::<f32>::new();
-        let o = ferrostat::vision::VisionOptions::default().small();
-        let net = ferrostat::vision::ResNet::resnet18(&mut tape, 10, o, &mut rng);
+        let o = mimir::vision::VisionOptions::default().small();
+        let net = mimir::vision::ResNet::resnet18(&mut tape, 10, o, &mut rng);
         let img = Tensor::<f32>::randn(&[bs, 3, 32, 32], &mut rng);
         if let (Ok(mut net), Ok(img)) = (net, img) {
             b.run("resnet18_fwd_bwd_32x3x32x32", bs as u64, || {
@@ -1003,8 +1013,8 @@ fn main() {
                     .join(" ")
             })
             .collect();
-        if let Ok(v) = ferrostat::text::build_vocab(&texts, 200) {
-            let tok = ferrostat::text::Tokenizer::new(&v);
+        if let Ok(v) = mimir::text::build_vocab(&texts, 200) {
+            let tok = mimir::text::Tokenizer::new(&v);
             let mut row = Vec::with_capacity(32);
             b.run("wordpiece_encode_10k_texts", n as u64, || {
                 for t in &texts {
@@ -1020,9 +1030,9 @@ fn main() {
         }
         let (bs, len) = if big { (16, 128) } else { (2, 16) };
         let mut tape = Tape::<f32>::new();
-        let cfg = ferrostat::text::BertConfig::MINI;
+        let cfg = mimir::text::BertConfig::MINI;
         let ids: Vec<u32> = (0..bs * len).map(|i| (i * 37 % 1000) as u32 + 5).collect();
-        if let Ok(mut bert) = ferrostat::text::Bert::new(&mut tape, cfg, 1005, 2, &mut rng) {
+        if let Ok(mut bert) = mimir::text::Bert::new(&mut tape, cfg, 1005, 2, &mut rng) {
             let y = vec![1usize; bs];
             b.run("bert_mini_fwd_bwd_16x128", (bs * len) as u64, || {
                 tape.reset();
@@ -1036,8 +1046,8 @@ fn main() {
 
     b.group("audio");
     {
-        use ferrostat::audio::{AudioClassifier, Clip, Complex, Fft, Mel, MelSpectrogram};
-        use ferrostat::tensor::Tape;
+        use mimir::audio::{AudioClassifier, Clip, Complex, Fft, Mel, MelSpectrogram};
+        use mimir::tensor::Tape;
         let mut rng = Rng::seed_from_u64(11);
         let big = !cfg!(debug_assertions);
         for n in [400usize, 1009, 4096] {
@@ -1092,7 +1102,7 @@ fn main() {
 
     b.group("rl");
     {
-        use ferrostat::rl::{
+        use mimir::rl::{
             fitted_q, record, train_dqn, train_ppo, CartPole, DqnConfig, OfflineConfig, PpoConfig,
         };
         let big = !cfg!(debug_assertions);
@@ -1128,8 +1138,8 @@ fn main() {
 
     b.group("llm");
     {
-        use ferrostat::llm::{Decoder, Llm, LlmConfig, Sampler};
-        use ferrostat::tensor::Tape;
+        use mimir::llm::{Decoder, Llm, LlmConfig, Sampler};
+        use mimir::tensor::Tape;
         let big = !cfg!(debug_assertions);
         // About 40M parameters: 8 blocks of 512 features, 8 query and 4
         // key-value heads, a 32 000-token vocabulary.
@@ -1170,7 +1180,7 @@ fn main() {
         let mut tape = Tape::<f32>::new();
         if let Ok(mut llm) = Llm::new(&mut tape, tcfg, &mut Rng::seed_from_u64(2)) {
             let toks: Vec<u32> = (0..8 * 64).map(|i| (i * 31 % 1000) as u32).collect();
-            let mut opt = ferrostat::nn::optim::Optimizer::adamw(1e-3);
+            let mut opt = mimir::nn::optim::Optimizer::adamw(1e-3);
             b.run("llm_train_step_8x64_tokens", toks.len() as u64, || {
                 tape.reset();
                 let l = llm.loss(&mut tape, &toks, 8, None)?;

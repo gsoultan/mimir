@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Multi-head attention and the transformer encoder block (PyTorch's
 //! `MultiheadAttention` and `TransformerEncoderLayer`, batch first).
 
@@ -11,9 +25,9 @@ use crate::tensor::{Float, Shape, Tape, Var, MAX_DIMS};
 /// `scaled_dot_product_attention`).
 ///
 /// ```
-/// use ferrostat::nn::DotProduct;
-/// use ferrostat::tensor::Tape;
-/// # fn main() -> Result<(), ferrostat::StatError> {
+/// use mimir::nn::DotProduct;
+/// use mimir::tensor::Tape;
+/// # fn main() -> Result<(), mimir::StatError> {
 /// let mut tape = Tape::<f32>::new();
 /// // One batch of 2 heads, 4 positions of 8 features.
 /// let q = tape.input_fn(&[1, 2, 4, 8], |i| (i % 5) as f32)?;

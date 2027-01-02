@@ -1,10 +1,24 @@
-//! Trains the same models as `benches/mimir/main.go` on the same tables, to
-//! compare ferrostat with mimir. See `benches/mimir/README.md`.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Makes the tables that the programs in `benches/others` train on, and trains mimir's
+//! models on them. See `benches/others/README.md`.
 //!
 //! ```text
-//! against_mimir make DIR [ROWS] [SEED]
-//! against_mimir run DIR [REPEATS] [SPLIT_ROWS]
-//! against_mimir gpu DIR [REPEATS] [SPLIT_ROWS]
+//! against_others make DIR [ROWS] [SEED]
+//! against_others run DIR [REPEATS] [SPLIT_ROWS]
+//! against_others gpu DIR [REPEATS] [SPLIT_ROWS]
 //! ```
 //!
 //! `gpu` trains the boosted trees and the networks on the Mac's GPU, or the first
@@ -13,14 +27,14 @@
 //!
 //! Every line is the library, the table, the model, the fastest fit's seconds, the
 //! error, a fit's seconds of processor time (`?` but on Linux), and when each fit
-//! started and ended, for `benches/mimir/watch.py`.
+//! started and ended, for `benches/others/watch.py`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::engine::{device_clock, Device};
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
+use mimir::engine::{device_clock, Device};
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
 use std::io::{Read, Write};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -260,7 +274,7 @@ fn timed<T>(fit: impl FnOnce() -> T) -> (Took, T) {
 /// Trains `repeats` times, once more before on a GPU, and prints the fastest fit
 /// with its error: the mean squared distance from the truth, which has no noise in
 /// it. `ONLY` may name parts of the tables' and models' names that are wanted, as
-/// `friedman/boosted`, with commas between. With `FERROSTAT_CLOCK` it also tells
+/// `friedman/boosted`, with commas between. With `MIMIR_CLOCK` it also tells
 /// where the GPU's time went.
 fn report(
     table: &str,
@@ -296,7 +310,7 @@ fn report(
     }
     let cpu = cpu.map_or("?".into(), |v| format!("{v:.2}"));
     let when = when.join(",");
-    println!("ferrostat\t{table}\t{model}\t{best:.3}\t{error:.6}\t{cpu}\t{when}");
+    println!("mimir\t{table}\t{model}\t{best:.3}\t{error:.6}\t{cpu}\t{when}");
     if let Some(times) = device_clock(device) {
         eprintln!("{repeats} fits and their answers: {times}");
     }
@@ -417,7 +431,7 @@ fn main() {
             run(&args[1], number(2).unwrap_or(3), number(3), device);
         }
         _ => eprintln!(
-            "against_mimir make DIR [ROWS] [SEED] | run DIR [REPEATS] [SPLIT_ROWS] | \
+            "against_others make DIR [ROWS] [SEED] | run DIR [REPEATS] [SPLIT_ROWS] | \
              gpu DIR [REPEATS] [SPLIT_ROWS]"
         ),
     }

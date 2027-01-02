@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Rank analyses of variance: Kruskal–Wallis H and Friedman's χ².
 
 use super::{sort, ChiSquareTest, Scratch, StackScratch, Workspace};
@@ -63,7 +77,7 @@ fn chi2_result(statistic: f64, df: f64) -> Result<ChiSquareTest> {
 /// the stack, see [`kruskal_with`]. `O(N log N)`.
 ///
 /// ```
-/// use ferrostat::hypothesis::kruskal;
+/// use mimir::hypothesis::kruskal;
 ///
 /// let a = [2.9, 3.0, 2.5, 2.6, 3.2];
 /// let b = [3.8, 2.7, 4.0, 2.4];
@@ -145,7 +159,7 @@ fn kruskal_impl<G: AsRef<[f64]>>(
 /// [`friedmanchisquare_with`]. `O(n · k log k)`.
 ///
 /// ```
-/// use ferrostat::hypothesis::friedmanchisquare;
+/// use mimir::hypothesis::friedmanchisquare;
 ///
 /// let before = [72.0, 96.0, 88.0, 92.0, 74.0, 76.0, 82.0];
 /// let immediately = [120.0, 120.0, 132.0, 120.0, 101.0, 96.0, 112.0];

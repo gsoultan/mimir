@@ -1,16 +1,30 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Trains a classifier of pictures on CIFAR-10, Fashion-MNIST or MNIST:
 //!
 //! `cargo run --release --example pictures -- DIR cifar|fashion|mnist [option=value]...`
 //!
 //! `warm=1` trains once more before the fit that is measured, and `fits=N` measures as
-//! many, each from a seed of its own. With `FERROSTAT_CLOCK` in the environment it tells
+//! many, each from a seed of its own. With `MIMIR_CLOCK` in the environment it tells
 //! where a GPU's time went.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::data::read_idx;
-use ferrostat::engine::{device_clock, Device};
-use ferrostat::ml::{ConvClassifier, Pictures};
-use ferrostat::random::Rng;
+use mimir::data::read_idx;
+use mimir::engine::{device_clock, Device};
+use mimir::ml::{ConvClassifier, Pictures};
+use mimir::random::Rng;
 use std::time::Instant;
 
 fn cifar(dir: &str, names: &[&str]) -> (Vec<u8>, Vec<usize>) {

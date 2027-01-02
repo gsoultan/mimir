@@ -4,7 +4,7 @@
     python watch.py PROGRAM [ARGUMENT ...]
 
 runs the program, which prints a line for each model with the times at which its
-fits started and ended last, as `libraries.py` and `examples/against_mimir.rs` do,
+fits started and ended last, as `libraries.py` and `examples/against_others.rs` do,
 and prints each line with these numbers in place of the times: the joules that the
 GPU took for a fit beyond those it takes when idle, the share of the time that it was
 busy, and the most memory in use, in MiB, beyond what was in use before.

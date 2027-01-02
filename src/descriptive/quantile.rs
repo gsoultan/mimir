@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Quantiles and percentile ranks.
 
 use super::kernels;
@@ -278,7 +292,7 @@ const SELECT_MAX_PS: usize = 12;
 /// [`quantile_in_place`] or [`quantile_sorted`] to avoid the copy.
 ///
 /// ```
-/// use ferrostat::descriptive::quantile;
+/// use mimir::descriptive::quantile;
 /// assert_eq!(quantile(&[1.0, 2.0, 3.0, 4.0], 0.5).unwrap(), 2.5);
 /// ```
 pub fn quantile(data: &[f64], p: f64) -> Result<f64> {
@@ -299,7 +313,7 @@ pub fn quantile_with(data: &[f64], p: f64, method: QuantileMethod) -> Result<f64
 /// holds the same values in an unspecified order.
 ///
 /// ```
-/// use ferrostat::descriptive::{quantile_in_place, QuantileMethod};
+/// use mimir::descriptive::{quantile_in_place, QuantileMethod};
 /// let mut window = [5.0, 1.0, 4.0, 2.0, 3.0];
 /// let p50 = quantile_in_place(&mut window, 0.5, QuantileMethod::Linear).unwrap();
 /// assert_eq!(p50, 3.0);
@@ -323,7 +337,7 @@ fn select_quantile(buf: &mut [f64], p: f64, method: QuantileMethod) -> Result<f6
 /// is meaningless, but the call still never panics.
 ///
 /// ```
-/// use ferrostat::descriptive::{quantile_sorted, QuantileMethod};
+/// use mimir::descriptive::{quantile_sorted, QuantileMethod};
 /// let sorted = [1.0, 2.0, 3.0, 4.0];
 /// assert_eq!(quantile_sorted(&sorted, 0.5, QuantileMethod::Linear).unwrap(), 2.5);
 /// ```

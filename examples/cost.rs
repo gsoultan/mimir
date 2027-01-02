@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! What a fit costs: `cost TABLE.bin MODEL` trains one model on a table of
-//! `against_mimir make` in a fresh process, as `benches/mimir/cost.py` does
+//! `against_others make` in a fresh process, as `benches/others/cost.py` does
 //! with other libraries, and prints the library, the table, the model, the
 //! seconds, the seconds of processor time over all cores, the MiB that memory
 //! rose by above the table, the heap allocations, and the error (squared, or
@@ -7,9 +21,9 @@
 #![allow(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
@@ -140,7 +154,7 @@ fn fit(model: &str, k: usize, x: &Matrix, y: &[f64]) -> Answer {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (path, model) = (&args[0], args[1].as_str());
-    let bytes = std::fs::read(path).expect("run `against_mimir make` first");
+    let bytes = std::fs::read(path).expect("run `against_others make` first");
     let (words, _) = bytes.as_chunks::<4>();
     let head = |i: usize| u32::from_le_bytes(words[i]) as usize;
     let (n, test, d, k) = (head(0), head(1), head(2), head(3));
@@ -204,6 +218,6 @@ fn main() {
         .to_str()
         .unwrap();
     println!(
-        "ferrostat\t{name}\t{model}\t{secs:.3}\t{used:.2}\t{rose:.0}\t{made}\t{error:.7}\t{answering:.3}\t{answers}"
+        "mimir\t{name}\t{model}\t{secs:.3}\t{used:.2}\t{rose:.0}\t{made}\t{error:.7}\t{answering:.3}\t{answers}"
     );
 }

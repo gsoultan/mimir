@@ -1,10 +1,24 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Parquet files written by Apache Arrow, in every encoding and codec that
 //! is read.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::parquet::{File, Numbers, Strings, Type};
-use ferrostat::random::Rng;
-use ferrostat::StatError;
+use mimir::parquet::{File, Numbers, Strings, Type};
+use mimir::random::Rng;
+use mimir::StatError;
 
 const N: usize = 400;
 const FILES: [&[u8]; 4] = [
@@ -176,6 +190,62 @@ fn damaged_files_are_errors_or_other_values() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Files of pyarrow with every kind of page it writes: data pages of both
+/// versions, each encoding and codec, many small pages, and no rows at all.
+/// `tools/parquet/gen.py` tells what is in them.
+#[test]
+fn files_of_pyarrow_hold_what_was_written() {
+    for (name, rows) in [
+        ("plain_v1", 1000),
+        ("dict_v1_snappy", 1000),
+        ("dict_v2_gzip", 1000),
+        ("dict_v2_zstd", 1000),
+        ("delta_v2", 1000),
+        ("delta_byte_array_v2", 1000),
+        ("pages_v2_snappy", 10_000),
+        ("empty", 0),
+    ] {
+        let path = format!(
+            "{}/testdata/parquet/{name}.parquet",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let f = File::open(path).unwrap();
+        assert_eq!(f.rows(), rows as u64, "{name}");
+        let want = |g: &dyn Fn(usize) -> f64| (0..rows).map(g).collect::<Vec<_>>();
+        for step in [13, 4096] {
+            let all = |column: &str| read(&f, column, step);
+            assert_eq!(all("i32"), want(&|i| 7.0 * i as f64 - 100.0), "{name}");
+            assert_eq!(all("i64"), want(&|i| i as f64 * 1e10 - 5.0), "{name}");
+            let third = |i| f64::from((i as f64 / 3.0) as f32);
+            assert_eq!(all("f32"), want(&third), "{name}");
+            assert_eq!(all("f64"), want(&|i| (i as f64).sqrt()), "{name}");
+            let flag = |i: usize| f64::from(u8::from(i.is_multiple_of(3)));
+            assert_eq!(all("flag"), want(&flag), "{name}");
+            let half = |i: usize| {
+                if i.is_multiple_of(5) {
+                    -1.0
+                } else {
+                    i as f64 / 2.0
+                }
+            };
+            assert_eq!(all("opt"), want(&half), "{name}");
+            let (mut i, mut words) = (0, Strings::new());
+            for g in 0..f.groups() {
+                words.open(&f, g, f.column("name").unwrap()).unwrap();
+                while 0 < words
+                    .read(step, |b| {
+                        assert_eq!(b, Some(format!("s{}", i % 17).as_bytes()), "{name}");
+                        i += 1;
+                        Ok(())
+                    })
+                    .unwrap()
+                {}
+            }
+            assert_eq!(i, rows, "{name}");
         }
     }
 }

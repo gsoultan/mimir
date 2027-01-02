@@ -1,4 +1,18 @@
-//! Forecasting against mimir (run on the same series) and exact
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Forecasting against Go mimir (run on the same series) and exact
 //! references.
 
 #![allow(
@@ -8,11 +22,11 @@
     clippy::excessive_precision
 )]
 
-use ferrostat::forecast::*;
-use ferrostat::linalg::Matrix;
-use ferrostat::random::Rng;
+use mimir::forecast::*;
+use mimir::linalg::Matrix;
+use mimir::random::Rng;
 
-/// mimir's float32 series.
+/// Go mimir's float32 series.
 const SERIES: [f32; 120] = [
     48.828735, 53.596157, 58.685074, 59.90721, 57.605095, 55.681416, 52.681606, 47.774483,
     46.417336, 43.764507, 47.541782, 50.749172, 52.584927, 58.87833, 61.06206, 61.99821, 62.210804,
@@ -42,10 +56,10 @@ fn series() -> Vec<f64> {
 }
 
 #[test]
-fn holt_winters_does_at_least_as_well_as_mimir() {
+fn holt_winters_does_at_least_as_well_as_go_mimir() {
     let s = series();
     let ours = HoltWinters::new().season(12).fit(&s).unwrap();
-    // mimir's parameters on the same series.
+    // Go mimir's parameters on the same series.
     let mimir = HoltWinters::new()
         .season(12)
         .params(
@@ -78,12 +92,12 @@ fn holt_winters_does_at_least_as_well_as_mimir() {
             assert!(e >= ours.sse() * (1.0 - 1e-12), "param {i} {d}");
         }
     }
-    // mimir's forecast from its parameters (float32 there).
+    // Go mimir's forecast from its parameters (float32 there).
     let fc = mimir.forecast(3).unwrap();
     for (a, b) in fc.iter().zip([86.64951, 89.525505, 92.718475]) {
         assert!((a - b).abs() < 1e-3 * b, "{a} vs {b}");
     }
-    // mimir's held-out errors at its parameters.
+    // Go mimir's held-out errors at its parameters.
     let (err, naive) = mimir.errors();
     assert!((err - 0.013647597992341646).abs() < 1e-5);
     assert!((naive - 0.045807957649230957).abs() < 1e-6);
@@ -116,7 +130,7 @@ fn holt_winters_recursion_is_exact() {
 }
 
 #[test]
-fn croston_matches_mimir() {
+fn croston_matches_go_mimir() {
     let m = Croston::new().fit(&DEMAND).unwrap();
     assert_eq!(m.method(), CrostonMethod::Sba);
     assert_eq!(m.params(), (0.02, 0.02));

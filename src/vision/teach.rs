@@ -1,4 +1,18 @@
-//! CLIP taught from scratch (mimir's `clip.Teach`): a vocabulary learned
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! CLIP taught from scratch (Go mimir's `clip.Teach`): a vocabulary learned
 //! from the captions, an encoder of pictures and one of texts taught to
 //! match each picture with its words, and a file that [`Clip`](super::Clip)
 //! opens as it opens one converted from Hugging Face.
@@ -391,7 +405,7 @@ impl Trainee {
     }
 
     /// Writes the weights by the names Hugging Face's `CLIPModel` gives
-    /// them, with the metadata mimir's `mim-import` writes.
+    /// them, with the metadata Go mimir's `mim-import` writes.
     fn save(
         &self,
         path: &Path,
@@ -460,7 +474,7 @@ fn unit(tape: &mut Tape<f32>, x: Var) -> Result<Var> {
     tape.div(x, s)
 }
 
-/// The metadata of a model [`teach_clip`] builds, as mimir's `mim-import`
+/// The metadata of a model [`teach_clip`] builds, as Go mimir's `mim-import`
 /// writes a converted CLIP model's.
 fn metadata(o: &ClipTeaching, tokens: &[String], merges: &[String]) -> Metadata {
     let int = |v: usize| Value::Int(i64::try_from(v).unwrap_or(i64::MAX));
@@ -568,7 +582,7 @@ mod tests {
             lr: 3e-3,
             ..ClipTeaching::default()
         };
-        let path = std::env::temp_dir().join("ferrostat-teach-clip.mim");
+        let path = std::env::temp_dir().join("mimir-teach-clip.mim");
         let mut losses = Vec::new();
         let r = teach_clip(&path, &pairs, &how, |_, _, l| {
             losses.push(l);

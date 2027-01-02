@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Pictures, and how the networks read from files see them.
 
 use crate::engine::{simd, Job};
@@ -5,7 +19,7 @@ use crate::error::{Result, StatError};
 use crate::ml::par::rows as fill_rows;
 use std::cell::RefCell;
 
-/// The most pixels of a picture: 100 × 2²⁰, as mimir's.
+/// The most pixels of a picture: 100 × 2²⁰, as Go mimir's.
 const MOST: usize = 100 << 20;
 /// Pillow's fixed point: weights of samples are in 2⁻²² parts.
 const BITS: u32 = 22;
@@ -13,13 +27,13 @@ const BITS: u32 = 22;
 /// A picture of 8-bit red, green and blue, row by row from the top.
 ///
 /// ```
-/// use ferrostat::vision::Image;
+/// use mimir::vision::Image;
 ///
 /// let gray = vec![128u8; 3 * 4 * 2];
 /// let img = Image::new(&gray, 4, 2)?;
 /// assert_eq!((img.width(), img.height()), (4, 2));
 /// assert!(Image::new(&gray, 3, 2).is_err());
-/// # Ok::<(), ferrostat::StatError>(())
+/// # Ok::<(), mimir::StatError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Image<'a> {
@@ -244,7 +258,7 @@ fn with_row(n: usize, f: impl FnOnce(&mut [i32])) {
 /// the first.
 ///
 /// ```
-/// use ferrostat::vision::{Image, Resizer};
+/// use mimir::vision::{Image, Resizer};
 ///
 /// let gray = vec![128u8; 3 * 40 * 20];
 /// let img = Image::new(&gray, 40, 20)?;
@@ -255,7 +269,7 @@ fn with_row(n: usize, f: impl FnOnce(&mut [i32])) {
 /// assert!(out.iter().all(|&v| v == 128));
 /// r.resize(&img, 10, 5, &mut out)?;
 /// assert_eq!(out.len(), 3 * 10 * 5);
-/// # Ok::<(), ferrostat::StatError>(())
+/// # Ok::<(), mimir::StatError>(())
 /// ```
 #[derive(Debug, Default)]
 pub struct Resizer {

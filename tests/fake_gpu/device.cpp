@@ -18,7 +18,8 @@
 // FAKE_GPU_DIR is where compiled kernels go. If there is a FAKE_GPU_KEEP their sources
 // stay there, as they came (.cu) and as they are compiled, with what a debugger needs.
 // FAKE_GPU_NVRTC may name NVIDIA's own compiler, libnvrtc.so.12, which needs no GPU:
-// then every kernel for CUDA must please it too.
+// then every kernel for CUDA must please it too. FAKE_GPU_HIPRTC is the same for HIP and
+// AMD's libhiprtc.so or libamdhip64.so.
 #include <dlfcn.h>
 #include <math.h>
 #include <setjmp.h>
@@ -334,27 +335,42 @@ void swap(std::string &src) {
 	swap(src, "asm(\"ld.global.L1::no_allocate.v4.b32 ", "__builtin_memcpy(r.v, p, 16);");
 }
 
-// Dies if NVIDIA's compiler, where there is one, does not take a kernel.
-void ask(const std::string &src, int n, const char *const *options) {
-	static const char *path = getenv("FAKE_GPU_NVRTC");
-	static void *lib = path ? dlopen(path, RTLD_NOW | RTLD_DEEPBIND) : nullptr;
-	if (!path) return;
-	if (!lib) die(dlerror());
+// A maker's own compiler, if the environment names one.
+struct Maker {
+	const char *path, *prefix;
+	void *lib;
+	Maker(const char *name, const char *prefix) : path(getenv(name)), prefix(prefix), lib(nullptr) {
+		if (!path) return;
+		lib = dlopen(path, RTLD_NOW | RTLD_DEEPBIND);
+		if (!lib) die(dlerror());
+	}
+	void *get(const char *name) const {
+		void *f = dlsym(lib, (std::string(prefix) + name).c_str());
+		if (!f) die(dlerror());
+		return f;
+	}
+};
+
+// Dies if the compiler of the GPU's maker, where there is one, does not take a kernel.
+void ask(bool hip, const std::string &src, int n, const char *const *options) {
+	static const Maker nvidia("FAKE_GPU_NVRTC", "nvrtc"), amd("FAKE_GPU_HIPRTC", "hiprtc");
+	const Maker &m = hip ? amd : nvidia;
+	if (!m.path) return;
 	typedef int (*Create)(void **, const char *, const char *, int, void *, void *);
 	typedef int (*Compile)(void *, int, const char *const *);
 	typedef int (*Size)(void *, size_t *);
 	typedef int (*Log)(void *, char *);
 	typedef int (*Destroy)(void **);
 	void *p = nullptr;
-	((Create)dlsym(lib, "nvrtcCreateProgram"))(&p, src.c_str(), "kernel", 0, nullptr, nullptr);
-	if (((Compile)dlsym(lib, "nvrtcCompileProgram"))(p, n, options)) {
+	((Create)m.get("CreateProgram"))(&p, src.c_str(), "kernel", 0, nullptr, nullptr);
+	if (((Compile)m.get("CompileProgram"))(p, n, options)) {
 		size_t size = 0;
-		((Size)dlsym(lib, "nvrtcGetProgramLogSize"))(p, &size);
+		((Size)m.get("GetProgramLogSize"))(p, &size);
 		std::string log(size, 0);
-		((Log)dlsym(lib, "nvrtcGetProgramLog"))(p, &log[0]);
-		die(("NVIDIA's compiler refuses a kernel:\n" + log).c_str());
+		((Log)m.get("GetProgramLog"))(p, &log[0]);
+		die(("the maker's compiler refuses a kernel:\n" + log).c_str());
 	}
-	((Destroy)dlsym(lib, "nvrtcDestroyProgram"))(&p);
+	((Destroy)m.get("DestroyProgram"))(&p);
 }
 
 bool build(Program &p) {
@@ -918,7 +934,7 @@ int nvrtcCompileProgram(void *p, int n, const char *const *options) {
 	int count = 0;
 	for (char c : args) count += c == ',';
 	bool metal = q.src[0] == '#';
-	if (!q.hip && !metal) ask(q.src, n, options);
+	if (!metal) ask(q.hip, q.src, n, options);
 	count = metal ? count + 1 - 3 : count + 1;
 	int words = 0;
 	if (metal) {

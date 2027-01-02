@@ -1,7 +1,21 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Values and gradients against the ones that PyTorch, or NumPy in double
-//! precision, computed for mimir (`testdata/golden`, written by mimir's
-//! `tools/golden/gen.py`), in single and in double precision; and the same
-//! values from the file that [`Recorded`] writes of each computation.
+//! precision, computed (`testdata/golden`, or the folder `MIMIR_GOLDEN_DIR`,
+//! written by `tools/golden/gen.py`), in single and in double precision; and
+//! the same values from the file that [`Recorded`] writes of each computation.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -12,19 +26,19 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ferrostat::distributions::tape as dist;
-use ferrostat::distributions::tape::Distribution;
-use ferrostat::map::Map;
-use ferrostat::model::{Feed, Model, Recorded};
-use ferrostat::nn::optim::{schedule, Optimizer};
-use ferrostat::nn::{
+use mimir::distributions::tape as dist;
+use mimir::distributions::tape::Distribution;
+use mimir::map::Map;
+use mimir::model::{Feed, Model, Recorded};
+use mimir::nn::optim::{schedule, Optimizer};
+use mimir::nn::{
     self, decoder, Activation, BatchNorm, Cell, DotProduct, GatConv, GcnConv, Graph, LayerNorm,
     Linear, Module, MultiheadAttention, Recurrent, RecurrentSpec, RmsNorm, SageConv,
     TransformerBlock,
 };
-use ferrostat::random::Rng;
-use ferrostat::tensor::{self, Conv2d, Dual, Float, Pool2d, QMatrix, QType, Tape, Tensor, Var};
-use ferrostat::StatError;
+use mimir::random::Rng;
+use mimir::tensor::{self, Conv2d, Dual, Float, Pool2d, QMatrix, QType, Tape, Tensor, Var};
+use mimir::StatError;
 
 type Result<T> = std::result::Result<T, StatError>;
 
@@ -55,7 +69,9 @@ struct Case {
 
 /// The cases of a file, whose tensors are named `<case>/<part>`.
 fn load(name: &str) -> BTreeMap<String, Case> {
-    let path = format!("{}/testdata/golden/{name}.mim", env!("CARGO_MANIFEST_DIR"));
+    let ours = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/golden");
+    let dir = std::env::var("MIMIR_GOLDEN_DIR").unwrap_or_else(|_| ours.to_owned());
+    let path = format!("{dir}/{name}.mim");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let f = mim::File::parse(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut cases: BTreeMap<String, Case> = BTreeMap::new();
@@ -321,7 +337,7 @@ const USUAL: Tol = Tol(1e-5, 1e-4);
 
 #[test]
 fn operations() {
-    // mimir draws random numbers with another generator.
+    // Go mimir draws random numbers with another generator.
     let drawn = ["rand_"];
     check::<f64>("ops", &drawn, ops, Tol(2e-6, 2e-6));
     let n = check::<f32>("ops", &drawn, ops, Tol(1e-5, 1e-5));

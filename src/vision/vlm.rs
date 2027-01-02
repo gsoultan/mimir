@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Questions about pictures, answered by CLIP and a language model.
 
 use super::{Clip, Image};
@@ -299,22 +313,22 @@ struct Buffers {
 /// [`train`](Self::train) teaches it from examples: the projector learns,
 /// and LoRA pairs on the language model if asked, while the weights of the
 /// two models stay as they are. [`save`](Self::save) keeps the projector,
-/// and [`Pretrained::save_adapter`] the pairs. The files are mimir's.
+/// and [`Pretrained::save_adapter`] the pairs. The files are Go mimir's.
 ///
 /// Once it has seen a picture and answered a question of such sizes,
 /// [`see_into`](Self::see_into) and [`ask_into`](Self::ask_into) allocate
 /// nothing.
 ///
 /// ```no_run
-/// use ferrostat::llm::Pretrained;
-/// use ferrostat::vision::{Clip, Image, TextCodec, Vlm};
+/// use mimir::llm::Pretrained;
+/// use mimir::vision::{Clip, Image, TextCodec, Vlm};
 ///
 /// # struct Words;
 /// # impl TextCodec for Words {
 /// #     fn encode_into(&self, _: &str, _: &mut Vec<u32>) {}
 /// #     fn decode_into(&self, _: &[u32], _: &mut String) {}
 /// # }
-/// # fn main() -> ferrostat::Result<()> {
+/// # fn main() -> mimir::Result<()> {
 /// # let (words, rgb, width, height) = (Words, vec![0u8; 3 * 640 * 900], 640, 900);
 /// let (clip, llm) = (Clip::open("clip.mim")?, Pretrained::open("llm.mim")?);
 /// let mut m = Vlm::open("projector.mim", clip, llm, words)?;
@@ -367,7 +381,7 @@ impl<T: TextCodec> Vlm<T> {
     }
 
     /// Joins two models by the projector of the file at `path`, which
-    /// [`save`](Self::save) or mimir wrote.
+    /// [`save`](Self::save) or Go mimir wrote.
     ///
     /// # Errors
     ///
@@ -403,7 +417,7 @@ impl<T: TextCodec> Vlm<T> {
     }
 
     /// Writes the projector and the configuration as a file that
-    /// [`open`](Self::open) and mimir read. The language model's pairs are
+    /// [`open`](Self::open) and Go mimir read. The language model's pairs are
     /// saved apart, by [`Pretrained::save_adapter`].
     ///
     /// # Errors

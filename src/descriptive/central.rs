@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Measures of central tendency.
 
 use super::kernels;
@@ -20,7 +34,7 @@ pub fn sum(data: &[f64]) -> f64 {
 /// pass rather than by a separate scan. No allocation.
 ///
 /// ```
-/// assert_eq!(ferrostat::descriptive::mean(&[1.0, 2.0, 3.0, 4.0]).unwrap(), 2.5);
+/// assert_eq!(mimir::descriptive::mean(&[1.0, 2.0, 3.0, 4.0]).unwrap(), 2.5);
 /// ```
 #[inline]
 pub fn mean(data: &[f64]) -> Result<f64> {
@@ -115,7 +129,7 @@ pub fn median(data: &[f64]) -> Result<f64> {
 ///
 /// ```
 /// let mut window = [3.0, 1.0, 4.0, 1.0, 5.0, 9.0];
-/// assert_eq!(ferrostat::descriptive::median_in_place(&mut window).unwrap(), 3.5);
+/// assert_eq!(mimir::descriptive::median_in_place(&mut window).unwrap(), 3.5);
 /// ```
 pub fn median_in_place(buf: &mut [f64]) -> Result<f64> {
     check_data(buf)?;

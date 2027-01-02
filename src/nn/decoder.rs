@@ -1,13 +1,27 @@
-//! The blocks of GPT-2 and Llama on the tape (mimir's `SelfAttention`,
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! The blocks of GPT-2 and Llama on the tape (Go mimir's `SelfAttention`,
 //! `KVCache`, `MLP`, `GatedMLP`, `RotaryEmbedding` and `DecoderBlock`):
 //! attention whose keys and values may be shared by groups of heads, rotary
 //! positions with linear or Llama 3's scaling, and a cache of keys and
 //! values to write one token after another.
 //!
 //! ```
-//! use ferrostat::nn::{DecoderBlock, KvCache, RotaryEmbedding};
-//! use ferrostat::random::Rng;
-//! use ferrostat::tensor::Tape;
+//! use mimir::nn::{DecoderBlock, KvCache, RotaryEmbedding};
+//! use mimir::random::Rng;
+//! use mimir::tensor::Tape;
 //!
 //! let mut tape = Tape::<f32>::new();
 //! let rope = RotaryEmbedding::new(8, 10_000.0).unwrap();

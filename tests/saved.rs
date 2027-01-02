@@ -1,12 +1,26 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Trained models as `.mim` files: the graph answers as the model does, and
 //! so does the model read again.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::map::Map;
-use ferrostat::ml::*;
-use ferrostat::model::{Feed, Model};
-use ferrostat::random::Rng;
+use mimir::linalg::Matrix;
+use mimir::map::Map;
+use mimir::ml::*;
+use mimir::model::{Feed, Model};
+use mimir::random::Rng;
 
 const COLUMNS: usize = 6;
 
@@ -733,10 +747,10 @@ fn rows_with_gaps_are_answered_apart() {
     assert!(answers(&any, &holes).iter().all(|v| v.is_finite()));
 }
 
-/// Models that mimir trained, on rows of which most miss a value: the answers
-/// are mimir's.
+/// Models that Go mimir trained, on rows of which most miss a value: the answers
+/// are Go mimir's.
 #[test]
-fn models_of_mimir_with_gaps() {
+fn models_of_go_mimir_with_gaps() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/table");
     let floats = |name: String| -> Vec<f32> {
         let b = std::fs::read(dir.join(name)).unwrap();
@@ -763,7 +777,7 @@ fn models_of_mimir_with_gaps() {
         m.answer_into(&rows, &mut out).unwrap();
         let mut got: Vec<f64> = out.into_iter().map(f64::from).collect();
         if name == "means" {
-            // mimir's k-means tells the group.
+            // Go mimir's k-means tells the group.
             got = largest(&got, 5).into_iter().map(|c| c as f64).collect();
         }
         let want: Vec<f64> = floats(format!("{name}.f32"))
@@ -827,7 +841,7 @@ fn other_files_are_no_table_models() {
 fn files_on_disk() {
     let x = rows(300, 14, false);
     let m = LinearRegression::new().fit(&x, &values(&x)).unwrap();
-    let path = std::env::temp_dir().join(format!("ferrostat-saved-{}.mim", std::process::id()));
+    let path = std::env::temp_dir().join(format!("mimir-saved-{}.mim", std::process::id()));
     m.save_mim(&path).unwrap();
     let again = FittedLinearRegression::open_mim(&path).unwrap();
     std::fs::remove_file(&path).unwrap();

@@ -1,5 +1,19 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Loss functions on the tape, each the mean over the batch with
-//! PyTorch's formula (mimir's `nn/loss`). Targets that are values are
+//! PyTorch's formula (Go mimir's `nn/loss`). Targets that are values are
 //! passed as tape inputs ([`Tape::input`]); class targets as indices.
 
 use crate::error::{Result, StatError};
@@ -454,7 +468,7 @@ fn class_mask<T: Float>(
     Ok((mask, n * rest))
 }
 
-/// The focal loss of Lin et al. over classes (mimir's `Focal`): the
+/// The focal loss of Lin et al. over classes (Go mimir's `Focal`): the
 /// cross-entropy of logits `[n, c, ...]` against one class for each place,
 /// `[n, ...]`, scaled by `(1 − p)^γ`, `p` the chance of the right class, so
 /// that what a model already gets right counts less. `gamma` 0 is the
@@ -487,7 +501,7 @@ pub fn focal_classes<T: Float>(
 }
 
 /// 1 less the Dice coefficient of segmentation logits `[n, c, ...]` and one
-/// class for each place, `[n, ...]`, averaged over classes (mimir's
+/// class for each place, `[n, ...]`, averaged over classes (Go mimir's
 /// `Dice`): the overlap of each class's area as the softmax gives it and
 /// as it is, which U-Net and its kind learn from. A class in neither
 /// overlaps fully.
@@ -517,7 +531,7 @@ pub fn dice_classes<T: Float>(tape: &mut Tape<T>, logits: Var, targets: &[usize]
 }
 
 /// 1 less the Dice coefficient of mask logits and masks of 0 and 1 of the
-/// same shape (mimir's `BinaryDice`): [`dice`] of their sigmoid, smoothed
+/// same shape (Go mimir's `BinaryDice`): [`dice`] of their sigmoid, smoothed
 /// by 1.
 pub fn dice_with_logits<T: Float>(tape: &mut Tape<T>, logits: Var, y: Var) -> Result<Var> {
     let p = tape.sigmoid(logits)?;

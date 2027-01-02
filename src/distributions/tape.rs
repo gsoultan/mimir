@@ -1,6 +1,20 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Distributions whose parameters are variables of a [`Tape`], so that
 //! gradients flow through densities, entropies, divergences and
-//! reparameterized samples (mimir's `distributions`, PyTorch's
+//! reparameterized samples (Go mimir's `distributions`, PyTorch's
 //! `torch.distributions`).
 //!
 //! A distribution holds a batch of one family, its parameters broadcast to
@@ -15,11 +29,11 @@
 //! scale that is not positive gives NaN where it is used.
 //!
 //! ```
-//! use ferrostat::distributions::tape::{Distribution, Normal, Reparameterized, Divergence};
-//! use ferrostat::tensor::Tape;
+//! use mimir::distributions::tape::{Distribution, Normal, Reparameterized, Divergence};
+//! use mimir::tensor::Tape;
 //!
 //! let mut tape = Tape::<f64>::new();
-//! let loc = tape.param(ferrostat::tensor::Tensor::from_vec(&[2], vec![0.0, 1.0]).unwrap()).unwrap();
+//! let loc = tape.param(mimir::tensor::Tensor::from_vec(&[2], vec![0.0, 1.0]).unwrap()).unwrap();
 //! let scale = tape.input_slice(&[2], &[1.0, 2.0]).unwrap();
 //! let p = Normal::new(loc, scale);
 //! let x = p.rsample(&mut tape, 7, &[5]).unwrap();
@@ -1384,7 +1398,7 @@ impl<T: Float> Divergence<T> for MultivariateNormal {
     }
 }
 
-/// `KL(p ‖ q)` of two distributions of one family (mimir's `KL`).
+/// `KL(p ‖ q)` of two distributions of one family (Go mimir's `KL`).
 ///
 /// # Errors
 ///

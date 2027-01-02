@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Randomized "no crash" tests.
 //!
 //! Every public function is fed adversarial input: empty and tiny slices,
@@ -14,13 +28,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::density::{self, Kde};
-use ferrostat::descriptive::{self as d, BinRule, PercentileKind, QuantileMethod};
-use ferrostat::distributions::{self as dist, Continuous, Discrete};
-use ferrostat::linalg::{Cholesky, Lu, Matrix, Qr, SymmetricEigen};
-use ferrostat::numeric;
-use ferrostat::random::Rng;
-use ferrostat::special as sp;
+use mimir::density::{self, Kde};
+use mimir::descriptive::{self as d, BinRule, PercentileKind, QuantileMethod};
+use mimir::distributions::{self as dist, Continuous, Discrete};
+use mimir::linalg::{Cholesky, Lu, Matrix, Qr, SymmetricEigen};
+use mimir::numeric;
+use mimir::random::Rng;
+use mimir::special as sp;
 
 const LENGTHS: [usize; 16] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 16, 31, 100, 511, 512, 513, 1000];
 
@@ -266,7 +280,7 @@ fn nan_is_always_rejected() {
         let mut x: Vec<f64> = (0..n).map(|_| rng.standard_normal()).collect();
         let at = rng.index(n).unwrap();
         x[at] = f64::NAN;
-        let nan = Err(ferrostat::StatError::NaNInput);
+        let nan = Err(mimir::StatError::NaNInput);
         assert_eq!(d::mean(&x), nan, "n={n}");
         assert_eq!(d::median(&x), nan, "n={n}");
         assert_eq!(d::quantile(&x, 0.3), nan, "n={n}");
@@ -704,7 +718,7 @@ fn valid_p(p: f64) -> bool {
 
 #[test]
 fn hypothesis_tests_never_panic() {
-    use ferrostat::hypothesis::{self as h, Alternative, Method, Variances, Workspace};
+    use mimir::hypothesis::{self as h, Alternative, Method, Variances, Workspace};
     let mut rng = Rng::seed_from_u64(0x7E57_5EED);
     let mut ws = Workspace::new();
     let normal = dist::Normal::standard();
@@ -820,7 +834,7 @@ fn hypothesis_tests_never_panic() {
 
 #[test]
 fn more_hypothesis_tests_never_panic() {
-    use ferrostat::hypothesis::{self as h, Alternative, Workspace};
+    use mimir::hypothesis::{self as h, Alternative, Workspace};
     let mut rng = Rng::seed_from_u64(0xF15E_4E8A);
     let mut ws = Workspace::new();
     let alts = [
@@ -850,7 +864,7 @@ fn more_hypothesis_tests_never_panic() {
             let y = sample(&mut rng, n / 2 + 1);
             let z = sample(&mut rng, n);
             let groups = [&x[..], &y[..], &z[..]];
-            let check = |what: &str, r: ferrostat::Result<h::ChiSquareTest>| {
+            let check = |what: &str, r: mimir::Result<h::ChiSquareTest>| {
                 if let Ok(r) = r {
                     assert!(valid_p(r.p_value), "case {case} {what}: {r:?}");
                 }
@@ -955,8 +969,8 @@ fn more_hypothesis_tests_never_panic() {
 
 #[test]
 fn tukey_mcnemar_fisher_rxc_never_panic() {
-    use ferrostat::distributions::StudentizedRange;
-    use ferrostat::hypothesis::{self as h, Workspace};
+    use mimir::distributions::StudentizedRange;
+    use mimir::hypothesis::{self as h, Workspace};
     let mut rng = Rng::seed_from_u64(0x70C3_4A11);
     let mut ws = Workspace::new();
     let blank = h::TukeyPair {

@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Trees and tree ensembles: decision trees are checked split for split
 //! against a direct, exact CART written here; boosting against XGBoost's
 //! closed-form leaf values; forests and boosting for determinism across
@@ -10,10 +24,10 @@
     clippy::too_many_arguments
 )]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
-use ferrostat::StatError;
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
+use mimir::StatError;
 
 // ---------------------------------------------------------------------------
 // A plain exact CART: every midpoint of every feature at every node, the
@@ -304,9 +318,9 @@ fn random_forest_learns_and_is_deterministic() {
     let rf = fit();
     let one = looma::with_max_threads(1, fit);
     assert_eq!(rf, one, "forest depends on the thread count");
-    let acc = ferrostat::metrics::accuracy(&yt, &rf.predict(&xt).unwrap()).unwrap();
+    let acc = mimir::metrics::accuracy(&yt, &rf.predict(&xt).unwrap()).unwrap();
     let tree = DecisionTreeClassifier::new().fit(&x, &y).unwrap();
-    let tree_acc = ferrostat::metrics::accuracy(&yt, &tree.predict(&xt).unwrap()).unwrap();
+    let tree_acc = mimir::metrics::accuracy(&yt, &tree.predict(&xt).unwrap()).unwrap();
     assert!(
         acc > 0.8 && acc > tree_acc,
         "forest {acc} vs tree {tree_acc}"
@@ -327,7 +341,7 @@ fn random_forest_learns_and_is_deterministic() {
     let truth: Vec<f64> = (0..1_000)
         .map(|i| xt[(i, 0)] * 2.0 + xt[(i, 1)].abs())
         .collect();
-    assert!(ferrostat::metrics::r2(&truth, &pred).unwrap() > 0.9);
+    assert!(mimir::metrics::r2(&truth, &pred).unwrap() > 0.9);
 }
 
 #[test]
@@ -404,8 +418,8 @@ fn boosting_classifies_and_respects_its_settings() {
         .colsample_bynode(0.8)
         .fit(&x, &y3, &mut rng)
         .unwrap();
-    let acc2 = ferrostat::metrics::accuracy(&yt2, &b.predict(&xt).unwrap()).unwrap();
-    let acc3 = ferrostat::metrics::accuracy(&yt3, &m.predict(&xt).unwrap()).unwrap();
+    let acc2 = mimir::metrics::accuracy(&yt2, &b.predict(&xt).unwrap()).unwrap();
+    let acc3 = mimir::metrics::accuracy(&yt3, &m.predict(&xt).unwrap()).unwrap();
     assert!(acc2 > 0.9 && acc3 > 0.85, "{acc2} {acc3}");
     let p = m.predict_proba(&xt).unwrap();
     for i in 0..xt.rows() {
@@ -925,7 +939,7 @@ impl Group for Member {
     fn size(&self) -> usize {
         self.hub.slots.lock().unwrap().len()
     }
-    fn sum(&self, v: &mut [f64]) -> ferrostat::Result<()> {
+    fn sum(&self, v: &mut [f64]) -> mimir::Result<()> {
         let call = self
             .hub
             .calls
@@ -1177,8 +1191,8 @@ fn multi_output_trees_classify_like_one_tree_per_class() {
         .multi_output_tree(true)
         .fit(&x, &y, &mut Rng::seed_from_u64(5))
         .unwrap();
-    let a = ferrostat::metrics::accuracy(&yt, &per_class.predict(&xt).unwrap()).unwrap();
-    let b = ferrostat::metrics::accuracy(&yt, &vector.predict(&xt).unwrap()).unwrap();
+    let a = mimir::metrics::accuracy(&yt, &per_class.predict(&xt).unwrap()).unwrap();
+    let b = mimir::metrics::accuracy(&yt, &vector.predict(&xt).unwrap()).unwrap();
     assert!(b > 0.85 && (a - b).abs() < 0.03, "{a} {b}");
     assert_eq!(vector.n_rounds(), 80);
 
@@ -1213,7 +1227,7 @@ fn multi_output_trees_classify_like_one_tree_per_class() {
         .fit_with_validation(&x, &y, &xt, &yt, &mut Rng::seed_from_u64(6))
         .unwrap();
     assert!(es.n_rounds() < 400, "{}", es.n_rounds());
-    let c = ferrostat::metrics::accuracy(&yt, &es.predict(&xt).unwrap()).unwrap();
+    let c = mimir::metrics::accuracy(&yt, &es.predict(&xt).unwrap()).unwrap();
     assert!(c > 0.85, "{c}");
 
     // Merging the two strategies is refused; merging two vector models is
@@ -1269,7 +1283,7 @@ fn multi_output_trees_split_on_categories_and_missing_values() {
         .multi_output_tree(true)
         .fit(&x, &y, &mut Rng::seed_from_u64(9))
         .unwrap();
-    let acc = ferrostat::metrics::accuracy(&y, &m.predict(&x).unwrap()).unwrap();
+    let acc = mimir::metrics::accuracy(&y, &m.predict(&x).unwrap()).unwrap();
     assert!(acc > 0.99, "{acc}");
 }
 

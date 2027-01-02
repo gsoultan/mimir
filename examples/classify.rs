@@ -1,14 +1,28 @@
-//! Classic classifiers on the tables of `against_mimir make`, as
-//! `benches/mimir/classify.py` and `classify.go` run them in other libraries.
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+//! Classic classifiers on the tables of `against_others make`, as
+//! `benches/others/classify.py` runs them in other libraries.
 //! `classify DIR [MODEL ...]` prints the library, the table, the model, the
 //! rows, the fastest of three fits, the seconds to predict, the mean squared
 //! error of the probabilities (`-` for a model without them) and the percentage
 //! of 10,000 unseen rows whose class is not the likeliest one.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
 use std::time::Instant;
 
 const TEST: usize = 10_000;
@@ -52,7 +66,7 @@ fn report<M>(
         format!("{:.6}", sum / truth.len() as f64)
     });
     let wrong = 100.0 * wrong as f64 / TEST as f64;
-    println!("ferrostat\t{table}\t{model}\t{rows}\t{best:.3}\t{secs:.3}\t{error}\t{wrong:.2}");
+    println!("mimir\t{table}\t{model}\t{rows}\t{best:.3}\t{secs:.3}\t{error}\t{wrong:.2}");
 }
 
 fn main() {

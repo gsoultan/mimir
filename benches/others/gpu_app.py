@@ -1,23 +1,23 @@
-"""Runs ferrostat on an NVIDIA GPU of Modal (https://modal.com), next to other
+"""Runs mimir on an NVIDIA GPU of Modal (https://modal.com), next to other
 libraries on the same machine.
 
     pip install modal
-    modal run benches/mimir/gpu_app.py --commit SHA [--what tests,tables] [--gpu L4]
+    modal run benches/others/gpu_app.py --commit SHA [--what tests,tables] [--gpu L4]
 
-builds that commit of github.com/gsoultan/ferrostat on processors, which is cheaper,
+builds that commit of github.com/gsoultan/mimir on processors, which is cheaper,
 and then runs what is asked for on one GPU:
 
 - `machine`: what the machine is;
 - `tests`: the tests of the code for GPUs;
-- `clock`: where the GPU's time goes in ferrostat's fits, kernel by kernel;
-- `tables`: `examples/against_mimir.rs` and the libraries that `--libraries` names, on
+- `clock`: where the GPU's time goes in mimir's fits, kernel by kernel;
+- `tables`: `examples/against_others.rs` and the libraries that `--libraries` names, on
   tables of a million rows, each line as `watch.py` writes it;
 - `pictures`: `examples/pictures.rs` and `pictures.py` on CIFAR-10.
 
 `--sh COMMANDS` runs commands of your own there instead, in the checkout, with the
 programs in `$BIN` and the tables in `$TABLES`. Modal bills by the second: the whole
 takes about half an hour of an L4, which is less than a dollar. The builds, the tables
-and the pictures stay in the volume `ferrostat-gpu`.
+and the pictures stay in the volume `mimir-gpu`.
 """
 
 import os
@@ -26,7 +26,7 @@ import sys
 
 import modal
 
-HERE = "/work/ferrostat"
+HERE = "/work/mimir"
 KEPT = "/kept"
 LIBRARIES = "xgboost,catboost,pytorch,pytorch_muon,tensorflow"
 # Each library with what it needs, apart from the others: they want other versions of
@@ -53,8 +53,8 @@ image = (
     # What NVIDIA's tools ask for, for the counters of `watch.py`.
     .env({"NVIDIA_DRIVER_CAPABILITIES": "compute,utility"})
 )
-app = modal.App("ferrostat-gpu", image=image)
-volume = modal.Volume.from_name("ferrostat-gpu", create_if_missing=True)
+app = modal.App("mimir-gpu", image=image)
+volume = modal.Volume.from_name("mimir-gpu", create_if_missing=True)
 
 
 def shell(commands, commit):
@@ -75,7 +75,7 @@ def shell(commands, commit):
 def checkout(commit):
     return (
         "test -d .git || git init -q .; "
-        f"git fetch -q --depth 1 https://github.com/gsoultan/ferrostat {commit} && git checkout -qf FETCH_HEAD"
+        f"git fetch -q --depth 1 https://github.com/gsoultan/mimir {commit} && git checkout -qf FETCH_HEAD"
     )
 
 
@@ -89,8 +89,8 @@ def build(commit: str) -> int:
         test=$(cargo test --release --lib --no-run 2>&1 | tee /dev/stderr | sed -n 's/.*(\\(target[^)]*\\)).*/\\1/p')
         mkdir -p $BIN
         cp $test $BIN/tests
-        cp target/release/examples/{{against_mimir,networks,pictures}} $BIN/
-        test -f $TABLES/three_classes.bin || $BIN/against_mimir make $TABLES 1000000
+        cp target/release/examples/{{against_others,networks,pictures}} $BIN/
+        test -f $TABLES/three_classes.bin || $BIN/against_others make $TABLES 1000000
         """,
         commit,
     )
@@ -107,15 +107,15 @@ def run(commit: str, commands: str) -> int:
 
 def commands(what, libraries, repeats):
     """What to run for each of the things asked for."""
-    watch = "/own/trees/bin/python benches/mimir/watch.py"
+    watch = "/own/trees/bin/python benches/others/watch.py"
     # Everything is read once before, so that no one waits for the volume.
     tables = [
         "mkdir -p /tables && cp $TABLES/*.bin /tables/",
-        f"{watch} $BIN/against_mimir gpu /tables {repeats}",
+        f"{watch} $BIN/against_others gpu /tables {repeats}",
     ]
     for name in filter(None, libraries.split(",")):
         python = f"/own/{PART.get(name, 'trees')}/bin/python"
-        tables.append(f"{watch} {python} benches/mimir/libraries.py /tables {repeats} {name}")
+        tables.append(f"{watch} {python} benches/others/libraries.py /tables {repeats} {name}")
     cifar = "https://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz"
     pictures = [
         f"test -d $PICTURES || (mkdir -p $PICTURES && curl -fsSL {cifar} | tar -C $PICTURES -xz)",
@@ -124,13 +124,13 @@ def commands(what, libraries, repeats):
     for widths in ("32,64,128", "64,256,256"):
         pictures.append(f"$BIN/pictures /pictures cifar device=cuda warm=1 widths={widths}")
         for inner in (0, 1):
-            pictures.append("/own/torch/bin/python benches/mimir/pictures.py /pictures cifar pytorch "
+            pictures.append("/own/torch/bin/python benches/others/pictures.py /pictures cifar pytorch "
                             f"device=cuda warm=1 type=float16 inner={inner} widths={widths}")
     clock = [
-        "export FERROSTAT_CLOCK=1",
-        "ONLY=friedman/,three_classes/boosted $BIN/against_mimir gpu /tables 1",
+        "export MIMIR_CLOCK=1",
+        "ONLY=friedman/,three_classes/boosted $BIN/against_others gpu /tables 1",
         "$BIN/pictures /pictures cifar device=cuda warm=1 epochs=2",
-        "unset FERROSTAT_CLOCK",
+        "unset MIMIR_CLOCK",
     ]
     return "\n".join({
         "machine": "nvidia-smi; lscpu | head -n 20; nproc; ldconfig -p | grep -E 'nvrtc|cublas'",

@@ -1,6 +1,20 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Audio: the FFT against a direct DFT, WAV files against scipy's,
 //! spectrograms, mel filters, log mels and MFCCs against numpy
-//! re-implementations of torchaudio, resampling against mimir's formula,
+//! re-implementations of torchaudio, resampling against Go mimir's formula,
 //! malformed files, and a classifier that learns to tell sounds apart.
 
 #![allow(
@@ -13,13 +27,13 @@
     clippy::excessive_precision
 )]
 
-use ferrostat::audio::{
+use mimir::audio::{
     filterbank, AudioClassifier, Clip, Complex, Fft, Mel, MelSpectrogram, Mfcc, RealFft,
     Spectrogram,
 };
-use ferrostat::nn::optim::Optimizer;
-use ferrostat::random::Rng;
-use ferrostat::tensor::Tape;
+use mimir::nn::optim::Optimizer;
+use mimir::random::Rng;
+use mimir::tensor::Tape;
 
 include!("reference/audio.rs");
 include!("reference/wav.rs");
@@ -293,7 +307,7 @@ fn features_match_torchaudio() {
     nan[5] = f32::NAN;
     assert!(matches!(
         mel.forward_into(&nan, 1, &mut m),
-        Err(ferrostat::StatError::NaNInput)
+        Err(mimir::StatError::NaNInput)
     ));
     assert!(Mfcc::new(64, 65).is_err() && Mfcc::new(64, 0).is_err());
     assert!(Spectrogram::new(Mel { fft: 0, ..cfg }).is_err());
@@ -307,14 +321,14 @@ fn features_match_torchaudio() {
         ..cfg
     })
     .is_err());
-    // A clip shorter than the padding is zero-padded (as mimir).
+    // A clip shorter than the padding is zero-padded (as Go mimir).
     let mut tiny = vec![0.0f64; 201 * cfg.frames(50)];
     spec.forward_into(&x[..50], 1, &mut tiny).unwrap();
     assert!(tiny.iter().all(|v| v.is_finite()));
 }
 
 #[test]
-fn resampling_matches_mimir() {
+fn resampling_matches_go_mimir() {
     let x = Clip::new(signal(1600, 16000.0), 16000).unwrap();
     let d = x.resample(8000).unwrap();
     assert_eq!(d.rate, 8000);
@@ -402,7 +416,7 @@ fn sounds(n: usize, rng: &mut Rng) -> (Vec<f32>, Vec<usize>) {
 #[test]
 fn a_classifier_tells_sounds_apart() {
     // Parameter count at full width: convolutions without bias, two batch
-    // norms a block, then the head (mimir: 4.7 million).
+    // norms a block, then the head (Go mimir: 4.7 million).
     let mut t = Tape::<f32>::new();
     AudioClassifier::new(&mut t, 10, Mel::new(16000), 1.0, &mut Rng::seed_from_u64(1)).unwrap();
     let mut want = 0;
@@ -431,7 +445,7 @@ fn a_classifier_tells_sounds_apart() {
     let mut opt = Optimizer::adam(3e-3);
     let (mut xb, mut yb) = (Vec::new(), Vec::new());
     for _ in 0..4 {
-        let order = ferrostat::nn::shuffled(600, &mut rng);
+        let order = mimir::nn::shuffled(600, &mut rng);
         for batch in order.chunks(32) {
             xb.clear();
             yb.clear();

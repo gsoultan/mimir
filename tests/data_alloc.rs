@@ -1,11 +1,25 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Epochs of streams allocate nothing after the first, on any thread.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ferrostat::data::{Classes, CsvShards, Dataset, ParquetShards, Source, Stream, Synthetic};
-use ferrostat::nn::{optim::Optimizer, Activation, BatchNorm, Dropout, Linear, Sequential};
-use ferrostat::random::Rng;
-use ferrostat::tensor::Tape;
-use ferrostat::train::{self, Replica, Trainer};
+use mimir::data::{Classes, CsvShards, Dataset, ParquetShards, Source, Stream, Synthetic};
+use mimir::nn::{optim::Optimizer, Activation, BatchNorm, Dropout, Linear, Sequential};
+use mimir::random::Rng;
+use mimir::tensor::Tape;
+use mimir::train::{self, Replica, Trainer};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -100,7 +114,7 @@ fn epochs_do_not_allocate() {
         let path = dir.join("table_full.parquet");
         let s = ParquetShards::new([path], "kind", &Classes::Named(names)).unwrap();
         assert_eq!(count(s, shuffle), 0);
-        let csv = std::env::temp_dir().join(format!("ferrostat-alloc-{}.csv", std::process::id()));
+        let csv = std::env::temp_dir().join(format!("mimir-alloc-{}.csv", std::process::id()));
         std::fs::write(&csv, format!("a,b\n{}", "1.5,2\n3e1,1\n".repeat(3000))).unwrap();
         let gz = dir.join("table.csv.gz");
         for path in [&csv, &gz] {

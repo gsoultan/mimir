@@ -1,18 +1,32 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Fits that are watched: what they say of their progress, and that they end
 //! when told to.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::cast_precision_loss)]
 
-use ferrostat::automl::{AutoMl, Family};
-use ferrostat::forecast::GlobalForecaster;
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
-use ferrostat::recommend::Als;
-use ferrostat::rl::{fitted_q, record, Chain, OfflineConfig};
-use ferrostat::survival::RandomSurvivalForest;
-use ferrostat::watch::{self, Watcher};
-use ferrostat::{Result, StatError};
+use mimir::automl::{AutoMl, Family};
+use mimir::forecast::GlobalForecaster;
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
+use mimir::recommend::Als;
+use mimir::rl::{fitted_q, record, Chain, OfflineConfig};
+use mimir::survival::RandomSurvivalForest;
+use mimir::watch::{self, Watcher};
+use mimir::{Result, StatError};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

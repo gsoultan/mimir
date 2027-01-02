@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Support vector machines, checked against the KKT conditions of their
 //! dual problems (which certify the global optimum of these convex QPs)
 //! and the stationarity of the linear SVM's primal objective.
@@ -9,9 +23,9 @@
     clippy::approx_constant
 )]
 
-use ferrostat::linalg::Matrix;
-use ferrostat::ml::*;
-use ferrostat::random::Rng;
+use mimir::linalg::Matrix;
+use mimir::ml::*;
+use mimir::random::Rng;
 
 fn data(n: usize, d: usize, seed: u64) -> Matrix {
     let mut rng = Rng::seed_from_u64(seed);
@@ -83,7 +97,7 @@ fn svc_handles_many_classes_and_weights() {
     let x = data(600, 2, 2);
     let y = labels(&x, 3);
     let m = Svc::new().c(10.0).fit(&x, &y).unwrap();
-    let acc = ferrostat::metrics::accuracy(&y, &m.predict(&x).unwrap()).unwrap();
+    let acc = mimir::metrics::accuracy(&y, &m.predict(&x).unwrap()).unwrap();
     assert!(acc > 0.95, "{acc}");
     assert_eq!(m.intercepts().len(), 3);
     // Weighting a class up makes the classifier favour it.
@@ -140,7 +154,7 @@ fn svr_satisfies_the_kkt_conditions() {
             );
         }
     }
-    assert!(ferrostat::metrics::r2(&t, &p).unwrap() > 0.95);
+    assert!(mimir::metrics::r2(&t, &p).unwrap() > 0.95);
 }
 
 #[test]
@@ -210,7 +224,7 @@ fn linear_svc_reaches_the_primal_optimum() {
         .fit(&x, &y3, &mut Rng::seed_from_u64(1))
         .unwrap();
     assert_eq!(h.coefficients().rows(), 3);
-    let acc = ferrostat::metrics::accuracy(&y, &m.predict(&x).unwrap()).unwrap();
+    let acc = mimir::metrics::accuracy(&y, &m.predict(&x).unwrap()).unwrap();
     assert!(acc > 0.85, "{acc}");
 }
 
@@ -419,7 +433,7 @@ fn svc_probabilities_match_scikit_learn() {
     }
     // scikit-learn 1.9's SVC(probability=True): 0.4361 (0.4347..0.4377 over
     // fold seeds); the folds differ, so allow a little more.
-    let ll = ferrostat::metrics::log_loss(&PY[400..], &p).unwrap();
+    let ll = mimir::metrics::log_loss(&PY[400..], &p).unwrap();
     assert!((ll - 0.4361).abs() < 0.01, "{ll}");
     // Binary: coupling returns the pairwise probability itself.
     let yb: Vec<usize> = PY.iter().map(|&c| usize::from(c == 2)).collect();

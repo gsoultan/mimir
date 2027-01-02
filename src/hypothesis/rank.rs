@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Rank tests: Mann–Whitney U and the Wilcoxon signed-rank test.
 
 use super::{
@@ -48,7 +62,7 @@ fn check(data: &[f64]) -> Result<()> {
 /// [`mannwhitneyu_with`] for zero allocation on larger inputs.
 ///
 /// ```
-/// use ferrostat::hypothesis::{mannwhitneyu, Alternative, Method};
+/// use mimir::hypothesis::{mannwhitneyu, Alternative, Method};
 ///
 /// let x = [19.0, 22.0, 16.0, 29.0, 24.0];
 /// let y = [20.0, 11.0, 17.0, 12.0];
@@ -301,7 +315,7 @@ const WILCOXON_ENUMERATE: usize = 13;
 /// Scratch: `n` values, plus up to `n(n+1)/4 + 1` for an exact p-value.
 ///
 /// ```
-/// use ferrostat::hypothesis::{wilcoxon, Alternative, Method};
+/// use mimir::hypothesis::{wilcoxon, Alternative, Method};
 ///
 /// let d = [6.0, 8.0, 14.0, 16.0, 23.0, 24.0, 28.0, 29.0, 41.0, -48.0, 49.0, 56.0, 60.0, -67.0, 75.0];
 /// let r = wilcoxon(&d, Alternative::Greater, Method::Auto).unwrap();

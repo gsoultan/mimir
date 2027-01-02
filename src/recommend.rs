@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Recommendations by matrix factorization with alternating least squares:
 //! for clicks, views and purchases as Hu, Koren and Volinsky (2008) do
 //! (implicit feedback), and for ratings with Zhou et al.'s weighted-λ
@@ -8,8 +22,8 @@
 //! mean rating for ratings).
 //!
 //! ```
-//! use ferrostat::recommend::Als;
-//! use ferrostat::random::Rng;
+//! use mimir::recommend::Als;
+//! use mimir::random::Rng;
 //!
 //! // Users 0 and 1 like items 0 and 1; users 2 and 3 like items 2 and 3.
 //! let users = [0, 0, 1, 1, 2, 2, 3, 3, 0];
@@ -37,7 +51,7 @@ pub struct Als {
 }
 
 impl Als {
-    /// `factors` numbers per user and item (mimir's default is 32), 15
+    /// `factors` numbers per user and item (Go mimir's default is 32), 15
     /// iterations, `l2 = 0.1`, `alpha = 10`, implicit feedback.
     pub fn new(factors: usize) -> Self {
         Self {

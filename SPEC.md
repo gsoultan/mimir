@@ -1,6 +1,6 @@
-# ferrostat specification
+# mimir specification
 
-This is the plan for ferrostat, agreed in the design conversation that started the project. It is the reference for scope and milestones; tick items off as they land.
+This is the plan for mimir, agreed in the design conversation that started the project, when the crate was called ferrostat. It is the reference for scope and milestones; tick items off as they land. "Go mimir" is mimir up to v0.6.0, which this crate replaced.
 
 ## Goal
 
@@ -9,7 +9,7 @@ A **pure Rust** statistics and machine learning library for Rust applications:
 - **From scratch.** All the math is implemented in this crate: no `faer`, `nalgebra` or `statrs`.
 - **No Python.** The library is for Rust applications, with no Python bindings, and its test references are generated in pure Rust too.
 - **Complete.** It should cover everything a standard statistics library offers, the way SciPy's `stats` module and R's base `stats` package do. It uses Rust's full standard library (no `no_std` restriction).
-- **Machine learning parity with mimir.** Every algorithm in the mimir Go framework, deep learning included, is in scope (decision of 2026-12-17; roadmap in the project's `mimir-parity/ROADMAP.md`). Plotting stays out of scope.
+- **Machine learning parity with Go mimir.** Every algorithm in the Go mimir framework, deep learning included, is in scope (decision of 2026-12-17). Plotting stays out of scope.
 
 ## Design rules
 
@@ -21,14 +21,14 @@ A **pure Rust** statistics and machine learning library for Rust applications:
 - **Rich results.** Tests and models return result structs (statistic, p-value, degrees of freedom, confidence interval) that implement `Display`, not bare floats.
 - **Reproducible randomness.** The crate has its own seedable RNG; anything random takes it explicitly.
 - **Only approved dependencies.** No third-party crate unless the maintainer names it. Two are approved, neither with dependencies of its own: [looma](https://crates.io/crates/looma), a zero-allocation data-parallel runtime, which is always on and runs every multi-core loop, and `mim`, the reader and writer of [`.mim` model files](https://github.com/gsoultan/mimir-model) (decision of 2026-12-22). `mim` comes from git, so publishing on crates.io waits for it. Everything else is built on `std`:
-  - Saving and loading trained models uses a small versioned format of our own.
+  - Trained models are saved as `.mim` files.
 - **Performance contract.** Prediction, transforms and metrics have allocation-free `*_into` forms; fits allocate their buffers once and nothing per iteration; parallel sums use a fixed block order, so results are bit-identical on any number of threads; every iterative algorithm has an iteration cap and reports `NoConvergence` instead of hanging.
 - **Trustworthy numbers.** Every function is checked against reference values in the test suite.
 
 ## Usage sketch
 
 ```rust
-use ferrostat::prelude::*;
+use mimir::prelude::*;
 
 let s = describe(&latency)?;
 let p99 = quantile(&latency, 0.99)?;
@@ -51,7 +51,7 @@ let pred = model.predict(&x_test)?;
 ## Module layout
 
 ```
-ferrostat/
+mimir/
 ├── linalg         Matrix, LU, Cholesky, QR, eigen, SVD
 ├── random         seedable RNG, shuffling, sampling
 ├── special        gamma, beta, erf and friends (power every p-value)
@@ -69,9 +69,9 @@ ferrostat/
 ├── rules          Apriori frequent itemsets and association rules
 ├── forecast       Holt–Winters, Croston, global boosted forecaster, events, hierarchical reconciliation
 ├── tensor         tensors and reverse-mode autograd (tape, broadcasting, matmul, conv)
-├── engine         lazy tensor graph with fusion, memory planning and autograd (mimir's engine)
+├── engine         lazy tensor graph with fusion, memory planning and autograd (Go mimir's engine)
 ├── model          .mim model files, sessions, weights by name
-├── train          training loop, metrics, checkpoints (mimir's nn.Fit)
+├── train          training loop, metrics, checkpoints (Go mimir's nn.Fit)
 ├── data           batches from memory, CSV, Parquet and IDX files
 ├── parquet        Parquet reader
 ├── codec          gzip, Snappy and Zstandard decoders
@@ -101,10 +101,10 @@ ferrostat/
 Every distribution gets the same API: `pdf`/`pmf`, `ln_pdf`, `cdf`, `sf`, `ppf`, `isf`, `mean`, `variance`, `skewness`, `kurtosis`, `entropy`, `sample`, and `fit` from data (maximum likelihood or method of moments).
 
 - [x] Continuous, first batch: Normal (with Python `NormalDist` parity), LogNormal, Uniform, Exponential, Gamma, Beta, χ², Student-t, F.
-- [x] mimir's set: Laplace, Multivariate Normal, Dirichlet, and closed-form KL divergences (Normal, MVN, Bernoulli, categorical, Uniform, Exponential, Laplace, Gamma, Beta, Dirichlet, Poisson).
+- [x] Go mimir's set: Laplace, Multivariate Normal, Dirichlet, and closed-form KL divergences (Normal, MVN, Bernoulli, categorical, Uniform, Exponential, Laplace, Gamma, Beta, Dirichlet, Poisson).
 - [ ] Continuous, rest: Cauchy, Logistic, Weibull, Pareto, Gumbel, Rayleigh, Triangular.
 - [x] Discrete, first batch: Binomial, Poisson.
-- [x] Discrete, mimir's set: Bernoulli, Categorical.
+- [x] Discrete, Go mimir's set: Bernoulli, Categorical.
 - [ ] Discrete, rest: Geometric, Negative Binomial, Hypergeometric, Discrete Uniform, Multinomial.
 
 ### 3. Hypothesis testing (v0.3)
@@ -159,23 +159,23 @@ Every distribution gets the same API: `pdf`/`pmf`, `ln_pdf`, `cdf`, `sf`, `ppf`,
 - [x] Association rules: Apriori with support, confidence and lift.
 - [x] Forecasting: damped Holt–Winters, Croston (SBA, TSB), a global gradient-boosted forecaster with known-ahead inputs and holiday events, hierarchical reconciliation (bottom-up, OLS, structural WLS, MinT).
 - [x] Tensors and autograd: f32/f64 tensors up to 6-D, a tape with pooled buffers, broadcasting element-wise ops, batched matmul, reductions, softmax, shape ops, gather/scatter, sort/top-k, cumulative ops, `where`, embedding lookup, fused cross-entropy, layer norm, conv1d/2d/3d, pooling, Gamma and Poisson draws, batched linear algebra (solve, Cholesky, inverse, det, QR, eigh, SVD) and FFTs, all with gradients; dual-number forward mode, VJP/JVP, Jacobian, Hessian, checkpointing, vmap and scan; bf16/f16 storage and Q8_0/Q4_K/Q6_K quantized weights with AVX2 and AVX-512 VNNI products.
-- [x] Lazy engine: a graph of f32/i32/bf16/f16 operations, convolutions, attention, scans, sorts, FFTs and linear algebra included, with memory-mapped and quantized weights, elementwise fusion, views, memory planning, in-place updates, plan replay without allocation, and gradients of any order, bit-identical to mimir's portable CPU kernels.
+- [x] Lazy engine: a graph of f32/i32/bf16/f16 operations, convolutions, attention, scans, sorts, FFTs and linear algebra included, with memory-mapped and quantized weights, elementwise fusion, views, memory planning, in-place updates, plan replay without allocation, and gradients of any order, bit-identical to Go mimir's portable CPU kernels.
 - [x] Neural networks: linear, convolution (1-D/2-D/3-D, transposed 1-D), embedding, layer/RMS/batch/group norm, upsampling, LoRA, graph convolutions (GCN, GraphSAGE, GAT), dropout, RNN/LSTM/GRU, multi-head attention and transformer blocks; 15 losses; 10 optimizers with PyTorch's update rules and gradient clipping; learning-rate schedules; parameter checkpoints.
 - [x] Vision: ResNet-18/34/50, MobileNetV2, ViT, U-Net, a CenterNet-style detector, box utilities (IoU, NMS, GIoU loss, mAP), mean IoU.
 - [x] Audio: FFT of any length, WAV in and out, resampling, spectrogram, mel filterbank, log mel spectrogram, MFCC, a CNN sound classifier.
 - [x] Reinforcement learning: PPO, DQN (double Q, target network), CartPole and Chain environments, fitted Q-iteration and doubly robust off-policy evaluation from logs.
 - [x] Large language models: Llama/Qwen/Gemma-style decoders (GQA, RoPE, sliding windows, soft caps), training loss with learn masks, KV-cache decoding, top-k/top-p sampling, LoRA fine-tuning, save and merge.
 - [x] Text: BERT's WordPiece tokenizer (matches Hugging Face), vocabulary building, BERT encoder and classifier with padding masks.
-- [x] Training loop with checkpoints, replicas and memory budgets, and data streams from memory, CSV, Parquet and IDX files, compressed or not (mimir's `nn.Fit` and `data`).
+- [x] Training loop with checkpoints, replicas and memory budgets, and data streams from memory, CSV, Parquet and IDX files, compressed or not (Go mimir's `nn.Fit` and `data`).
 - [x] Model files: every operation and composite of `.mim`, weights by name, and language models (Llama, Qwen 2/3, Gemma 2/3, Phi 3) that generate, score, fine-tune with LoRA, merge, quantize and save.
 - [x] Networks of `.mim` files: encoders for search and re-rankers (BERT, Nomic BERT, XLM-RoBERTa), CLIP, Whisper, and a vision-language model of CLIP and a language model, with training of its projector and of LoRA pairs.
 - [x] Sharding of the engine's tensors over a mesh of devices: data-parallel, tensor-parallel and fully sharded training, with results of one device.
 - [x] GPUs for the engine and every model on it: CUDA, ROCm and Metal, with kernels generated from the graph, loaded at run time without a crate or a link dependency.
-- [ ] Engine, later (mimir engine port): GGUF import.
+- [x] Import of GGUF, safetensors and ONNX files as `.mim` files (`model::import`).
 - [x] AutoML: search over boosted trees, forests, linear models, SVMs, k-NN and naive Bayes by cross-validated log loss or RMSE (held-out fifth past 20 000 rows), with greedy ensemble selection (Caruana et al. 2004).
 - [x] Multi-core fitting and prediction on looma.
 - [x] Fitting on shares of the rows: gradient boosting across processes from shared histogram sums (a `Group` trait), and merging forests, boosted ensembles and linear models fit apart.
-- [ ] Model save/load in our own format.
+- [x] Model save/load, as `.mim` files.
 
 ### 8. Numerical foundation (v0.1, public)
 
@@ -214,9 +214,9 @@ Every distribution gets the same API: `pdf`/`pmf`, `ln_pdf`, `cdf`, `sf`, `ppf`,
 | Concordance index | One sort and a Fenwick tree over risk ranks, exact integer counts: O(n log n) |
 | ALS | Exact per-row Cholesky solves; implicit feedback shares YᵀY (parallel Gram in fixed blocks) and adds only each row's extra confidence; events in CSR built by counting sort, duplicates summed |
 | Apriori | Dense renumbering of frequent items; pairs in a triangular count array; larger candidates in a sorted flat array, counted per basket by a prefix-pruned subset walk, in parallel blocks |
-| Holt–Winters | Damped additive trend and season; coordinate pattern search on the one-step SSE, mimir's coarse steps continued to 1e-7 |
-| Global forecaster | Lag, lag-mean, season sine/cosine and input features per step; ferrostat's gradient boosting with early stopping on each series' last steps; recursive forecasts from a ring buffer |
-| AutoML | mimir's schedule: each family's defaults, then random settings from fixed lists; 3-fold CV up to 20 000 rows, else a held-out fifth; boosting stops early on a tenth of each training part; blends kept only when 0.5% better |
+| Holt–Winters | Damped additive trend and season; coordinate pattern search on the one-step SSE, Go mimir's coarse steps continued to 1e-7 |
+| Global forecaster | Lag, lag-mean, season sine/cosine and input features per step; mimir's gradient boosting with early stopping on each series' last steps; recursive forecasts from a ring buffer |
+| AutoML | Go mimir's schedule: each family's defaults, then random settings from fixed lists; 3-fold CV up to 20 000 rows, else a held-out fifth; boosting stops early on a tenth of each training part; blends kept only when 0.5% better |
 | Reconciliation | Solves (SᵀW⁻¹S) b = SᵀW⁻¹ŷ by Cholesky over the leaves |
 | Isolation forest | Random subsamples of 256 rows, random feature and threshold per node, height limit ⌈log₂ ψ⌉ |
 | k-means | Greedy k-means++ initialization, Lloyd iterations accelerated by Hamerly's bounds |

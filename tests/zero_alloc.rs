@@ -1,3 +1,17 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of mimir, a machine learning framework,
+// created and owned by Gembit Soultan Shirazi.
+// It is licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License in the LICENSE file at the root
+// of this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
 //! Proves the hot paths never touch the heap, with a counting global
 //! allocator. Counters are per thread, so tests running in parallel do not
 //! disturb each other.
@@ -7,9 +21,9 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use ferrostat::descriptive::{self as d, QuantileMethod};
-use ferrostat::random::Rng;
-use ferrostat::special as sp;
+use mimir::descriptive::{self as d, QuantileMethod};
+use mimir::random::Rng;
+use mimir::special as sp;
 
 struct Counting;
 
@@ -156,8 +170,8 @@ fn errors_special_functions_and_rng_never_allocate() {
 
 #[test]
 fn distributions_and_kde_evaluation_never_allocate() {
-    use ferrostat::density::{Kde, Kernel};
-    use ferrostat::distributions::{
+    use mimir::density::{Kde, Kernel};
+    use mimir::distributions::{
         Beta, Binomial, ChiSquared, Continuous, Discrete, Exponential, FisherF, Gamma, LogNormal,
         Normal, Poisson, StudentT, Uniform,
     };
@@ -196,7 +210,7 @@ fn distributions_and_kde_evaluation_never_allocate() {
     let kde = Kde::new(&data(1000), 0.3, Kernel::Parabolic).unwrap();
     assert_no_alloc!(kde.pdf(0.1) + kde.cdf(0.1), kde.fill(&mut rng, &mut out));
     // Phase 6 distributions and KL divergences, once built.
-    use ferrostat::distributions::{
+    use mimir::distributions::{
         Bernoulli, Categorical, Dirichlet, KlDivergence, Laplace, MultivariateNormal,
     };
     let lap = Laplace::new(0.5, 2.0).unwrap();
@@ -205,12 +219,12 @@ fn distributions_and_kde_evaluation_never_allocate() {
     let cat2 = Categorical::new(&[1.0, 1.0, 1.0, 1.0]).unwrap();
     let dir = Dirichlet::new(&[0.5, 2.0, 3.0]).unwrap();
     let dir2 = Dirichlet::new(&[1.0, 1.0, 1.0]).unwrap();
-    let cov = ferrostat::linalg::Matrix::from_rows(&[vec![2.0, 0.3], vec![0.3, 1.0]]).unwrap();
+    let cov = mimir::linalg::Matrix::from_rows(&[vec![2.0, 0.3], vec![0.3, 1.0]]).unwrap();
     let mvn = MultivariateNormal::new(&[0.0, 1.0], &cov).unwrap();
     let mvn2 = MultivariateNormal::new(&[1.0, 0.0], &cov).unwrap();
     let mut x3 = [0.0; 3];
     let mut x2 = [0.0; 2];
-    let rows = ferrostat::linalg::Matrix::zeros(10_000, 2);
+    let rows = mimir::linalg::Matrix::zeros(10_000, 2);
     let mut dens = vec![0.0; 10_000];
     // The first parallel call starts the thread pool.
     mvn.ln_pdf_rows(&rows, &mut dens).unwrap();
@@ -233,9 +247,9 @@ fn distributions_and_kde_evaluation_never_allocate() {
 
 #[test]
 fn hypothesis_tests_never_allocate() {
-    use ferrostat::distributions::{Continuous, Normal};
-    use ferrostat::hypothesis::{self as h, Alternative as A, Method as M, Variances, Workspace};
-    use ferrostat::linalg::Matrix;
+    use mimir::distributions::{Continuous, Normal};
+    use mimir::hypothesis::{self as h, Alternative as A, Method as M, Variances, Workspace};
+    use mimir::linalg::Matrix;
 
     // Streaming tests: no scratch at all, any size.
     let a = data(100_000);
@@ -295,9 +309,9 @@ fn hypothesis_tests_never_allocate() {
 
 #[test]
 fn ml_prediction_never_allocates() {
-    use ferrostat::linalg::Matrix;
-    use ferrostat::ml::*;
-    use ferrostat::preprocessing::StandardScaler;
+    use mimir::linalg::Matrix;
+    use mimir::ml::*;
+    use mimir::preprocessing::StandardScaler;
 
     // Big enough that prediction runs on several threads, plus a tiny
     // batch that stays on this one.
@@ -359,14 +373,12 @@ fn ml_prediction_never_allocates() {
         let mlr = mlr.fit(&x, &t, &mut r).unwrap();
         let st: Vec<f64> = (0..tree_n).map(|i| 1.0 + (i % 17) as f64).collect();
         let se: Vec<bool> = (0..tree_n).map(|i| i % 3 != 0).collect();
-        let cox = ferrostat::survival::CoxPh::new()
-            .fit(&tx, &st, &se)
-            .unwrap();
-        let rsf = ferrostat::survival::RandomSurvivalForest::new(5)
+        let cox = mimir::survival::CoxPh::new().fit(&tx, &st, &se).unwrap();
+        let rsf = mimir::survival::RandomSurvivalForest::new(5)
             .fit(&tx, &st, &se, &mut r)
             .unwrap();
         let mut curves = Matrix::zeros(n, cox.event_times().len());
-        let als = ferrostat::recommend::Als::new(8)
+        let als = mimir::recommend::Als::new(8)
             .fit(
                 50,
                 40,
@@ -378,11 +390,11 @@ fn ml_prediction_never_allocates() {
             .unwrap();
         let mut item_scores = vec![0.0; 40];
         let hist: Vec<f64> = (0..60).map(|t| 10.0 + (t % 7) as f64).collect();
-        let hw = ferrostat::forecast::HoltWinters::new()
+        let hw = mimir::forecast::HoltWinters::new()
             .season(7)
             .fit(&hist)
             .unwrap();
-        let gf = ferrostat::forecast::GlobalForecaster::new()
+        let gf = mimir::forecast::GlobalForecaster::new()
             .season(7)
             .booster(GradientBoostingRegressor::new(5))
             .fit(std::slice::from_ref(&hist), None, &mut r)
@@ -441,7 +453,7 @@ fn ml_prediction_never_allocates() {
 
 #[test]
 fn metrics_never_allocate() {
-    use ferrostat::metrics::{self as m, Average};
+    use mimir::metrics::{self as m, Average};
     let t: Vec<usize> = (0..10_000).map(|i| i % 3).collect();
     let p: Vec<usize> = (0..10_000).map(|i| (i * 7) % 3).collect();
     let b: Vec<usize> = (0..10_000).map(|i| i % 2).collect();
@@ -461,7 +473,7 @@ fn metrics_never_allocate() {
 
 #[test]
 fn training_steps_on_a_tape_never_allocate() {
-    use ferrostat::tensor::{Conv2d, Pool2d, Tape, Tensor};
+    use mimir::tensor::{Conv2d, Pool2d, Tape, Tensor};
     let mut rng = Rng::seed_from_u64(4);
     let mut tape = Tape::<f32>::new();
     let w1 = tape
@@ -511,7 +523,7 @@ fn training_steps_on_a_tape_never_allocate() {
 
 #[test]
 fn indexing_ordering_and_convolution_steps_never_allocate() {
-    use ferrostat::tensor::{Conv1d, Conv3d, Tape, Tensor};
+    use mimir::tensor::{Conv1d, Conv3d, Tape, Tensor};
     let mut rng = Rng::seed_from_u64(9);
     let mut tape = Tape::<f32>::new();
     let w = tape
@@ -562,7 +574,7 @@ fn indexing_ordering_and_convolution_steps_never_allocate() {
 
 #[test]
 fn linear_algebra_and_fourier_steps_never_allocate() {
-    use ferrostat::tensor::{Tape, Tensor};
+    use mimir::tensor::{Tape, Tensor};
     let mut rng = Rng::seed_from_u64(10);
     let mut tape = Tape::<f64>::new();
     let a = tape
@@ -609,8 +621,8 @@ fn linear_algebra_and_fourier_steps_never_allocate() {
 
 #[test]
 fn checkpoint_vmap_and_scan_steps_never_allocate() {
-    use ferrostat::tensor::{Tape, Tensor, Var};
-    fn block(t: &mut Tape<f32>, v: &[Var]) -> ferrostat::Result<Var> {
+    use mimir::tensor::{Tape, Tensor, Var};
+    fn block(t: &mut Tape<f32>, v: &[Var]) -> mimir::Result<Var> {
         let h = t.matmul(v[0], v[1])?;
         t.tanh(h)
     }
@@ -655,8 +667,8 @@ fn checkpoint_vmap_and_scan_steps_never_allocate() {
 
 #[test]
 fn graph_layer_and_group_norm_steps_never_allocate() {
-    use ferrostat::nn::{GatConv, GcnConv, Graph, GroupNorm, Module, SageConv, Upsample};
-    use ferrostat::tensor::{Tape, Tensor};
+    use mimir::nn::{GatConv, GcnConv, Graph, GroupNorm, Module, SageConv, Upsample};
+    use mimir::tensor::{Tape, Tensor};
     let mut rng = Rng::seed_from_u64(15);
     let mut tape = Tape::<f32>::new();
     let n = 64;
@@ -693,12 +705,12 @@ fn graph_layer_and_group_norm_steps_never_allocate() {
 
 #[test]
 fn neural_network_training_steps_never_allocate() {
-    use ferrostat::nn::optim::Optimizer;
-    use ferrostat::nn::{
+    use mimir::nn::optim::Optimizer;
+    use mimir::nn::{
         loss, Activation, BatchNorm, Cell as RnnCell, Dropout, Linear, Module, Recurrent,
         Sequential, TransformerBlock,
     };
-    use ferrostat::tensor::{Tape, Tensor};
+    use mimir::tensor::{Tape, Tensor};
     let mut rng = Rng::seed_from_u64(6);
     let mut tape = Tape::<f32>::new();
     let mut mlp: Sequential<f32> = Sequential::new()
@@ -739,9 +751,9 @@ fn neural_network_training_steps_never_allocate() {
 
 #[test]
 fn text_encoding_and_bert_training_never_allocate() {
-    use ferrostat::nn::optim::Optimizer;
-    use ferrostat::tensor::Tape;
-    use ferrostat::text::{build_vocab, Bert, BertConfig, Tokenizer};
+    use mimir::nn::optim::Optimizer;
+    use mimir::tensor::Tape;
+    use mimir::text::{build_vocab, Bert, BertConfig, Tokenizer};
     let texts: Vec<String> = (0..300)
         .map(|i| format!("Café number {i} wasn't GREAT, said 我们 user{}!", i % 7))
         .collect();
@@ -797,11 +809,9 @@ fn text_encoding_and_bert_training_never_allocate() {
 
 #[test]
 fn audio_features_and_classifier_training_never_allocate() {
-    use ferrostat::audio::{
-        AudioClassifier, Clip, Complex, Fft, Mel, MelSpectrogram, Mfcc, RealFft,
-    };
-    use ferrostat::nn::optim::Optimizer;
-    use ferrostat::tensor::Tape;
+    use mimir::audio::{AudioClassifier, Clip, Complex, Fft, Mel, MelSpectrogram, Mfcc, RealFft};
+    use mimir::nn::optim::Optimizer;
+    use mimir::tensor::Tape;
     let mut rng = Rng::seed_from_u64(9);
     let waves: Vec<f32> = (0..8 * 4000)
         .map(|_| (rng.standard_normal() * 0.3) as f32)
@@ -864,7 +874,7 @@ fn audio_features_and_classifier_training_never_allocate() {
 
 #[test]
 fn reinforcement_learning_agents_act_without_allocating() {
-    use ferrostat::rl::{train_dqn, train_ppo, CartPole, Chain, DqnConfig, Env, Policy, PpoConfig};
+    use mimir::rl::{train_dqn, train_ppo, CartPole, Chain, DqnConfig, Env, Policy, PpoConfig};
     let cfg = PpoConfig {
         steps: 2048,
         ..PpoConfig::default()
@@ -904,9 +914,9 @@ fn reinforcement_learning_agents_act_without_allocating() {
 
 #[test]
 fn llm_decoding_sampling_and_lora_training_never_allocate() {
-    use ferrostat::llm::{Decoder, Llm, LlmConfig, LoraConfig, Sampler};
-    use ferrostat::nn::optim::Optimizer;
-    use ferrostat::tensor::Tape;
+    use mimir::llm::{Decoder, Llm, LlmConfig, LoraConfig, Sampler};
+    use mimir::nn::optim::Optimizer;
+    use mimir::tensor::Tape;
     let cfg = LlmConfig {
         gemma: true,
         head_norms: true,
@@ -949,7 +959,7 @@ fn llm_decoding_sampling_and_lora_training_never_allocate() {
 
 #[test]
 fn more_hypothesis_tests_never_allocate() {
-    use ferrostat::hypothesis::{self as h, Alternative as A, Workspace};
+    use mimir::hypothesis::{self as h, Alternative as A, Workspace};
 
     // Moment tests, Bartlett, Fisher and the binomial test: no scratch.
     let a = data(50_000);
@@ -1016,8 +1026,8 @@ fn more_hypothesis_tests_never_allocate() {
 
 #[test]
 fn tukey_mcnemar_fisher_rxc_type3_never_allocate() {
-    use ferrostat::distributions::StudentizedRange;
-    use ferrostat::hypothesis::{self as h, Workspace};
+    use mimir::distributions::StudentizedRange;
+    use mimir::hypothesis::{self as h, Workspace};
 
     let d = StudentizedRange::new(4.0, 12.0).unwrap();
     let inf = StudentizedRange::new(3.0, f64::INFINITY).unwrap();
@@ -1076,8 +1086,8 @@ fn tukey_mcnemar_fisher_rxc_type3_never_allocate() {
 
 #[test]
 fn half_and_quantized_kernels_never_allocate() {
-    use ferrostat::tensor::half::{self, Bf16, F16};
-    use ferrostat::tensor::quant::{self, QMatrix, QScratch, QType};
+    use mimir::tensor::half::{self, Bf16, F16};
+    use mimir::tensor::quant::{self, QMatrix, QScratch, QType};
     let (n, k, m) = (64, 1024, 40);
     let w: Vec<f32> = data(n * k).iter().map(|&v| v as f32).collect();
     let x: Vec<f32> = data(m * k).iter().map(|&v| v as f32).collect();
@@ -1109,11 +1119,11 @@ fn half_and_quantized_kernels_never_allocate() {
 
 /// One AdamW step on a softmax regression, on the lazy engine.
 fn engine_step(
-    g: &mut ferrostat::engine::Engine,
-    [w, m, v, x, y]: [ferrostat::engine::Lazy; 5],
+    g: &mut mimir::engine::Engine,
+    [w, m, v, x, y]: [mimir::engine::Lazy; 5],
     step: u16,
-    grads: &mut Vec<ferrostat::engine::Lazy>,
-) -> ferrostat::Result<f32> {
+    grads: &mut Vec<mimir::engine::Lazy>,
+) -> mimir::Result<f32> {
     let at = g.mark();
     let o = g.matmul(x, w)?;
     let o = g.gelu(o)?;
@@ -1144,7 +1154,7 @@ fn engine_step(
 
 #[test]
 fn a_lazy_training_step_never_allocates_after_the_first() {
-    let mut g = ferrostat::engine::Engine::new();
+    let mut g = mimir::engine::Engine::new();
     // Small, so that the kernels run on this thread, whose allocations
     // are counted, and large, on the pool.
     for (n, k) in [(16, 8), (512, 256)] {
@@ -1175,12 +1185,12 @@ fn a_lazy_training_step_never_allocates_after_the_first() {
 /// Every kind of kernel the CPU backend has beyond the elementwise ones, on
 /// inputs that change from call to call.
 fn engine_kernels(
-    g: &mut ferrostat::engine::Engine,
-    [x, w, q, seq, spd]: [ferrostat::engine::Lazy; 5],
+    g: &mut mimir::engine::Engine,
+    [x, w, q, seq, spd]: [mimir::engine::Lazy; 5],
     seed: u64,
-    grads: &mut Vec<ferrostat::engine::Lazy>,
-) -> ferrostat::Result<f32> {
-    use ferrostat::engine::{Attention, DType, Window};
+    grads: &mut Vec<mimir::engine::Lazy>,
+) -> mimir::Result<f32> {
+    use mimir::engine::{Attention, DType, Window};
     let at = g.mark();
     // Convolution, pooling and a loss in half precision, with gradients.
     let c = g.conv(x, w, None, Window::default())?;
@@ -1228,8 +1238,8 @@ fn engine_kernels(
 
 #[test]
 fn the_engines_kernels_never_allocate_after_the_first_run() {
-    use ferrostat::tensor::quant::{QMatrix, QType};
-    let mut g = ferrostat::engine::Engine::new();
+    use mimir::tensor::quant::{QMatrix, QType};
+    let mut g = mimir::engine::Engine::new();
     // Small, on this thread, and large enough for the pool.
     for (n, size, len, dim) in [(2, 8, 4, 8), (16, 32, 64, 64)] {
         let x = g.randn(1, &[n, 8, size, size]).unwrap();
