@@ -25,8 +25,9 @@ pub(crate) mod sample;
 mod transform;
 
 pub use conv::{Conv1d, Conv3d};
+pub(crate) use record::Norm;
 pub use record::Recorded;
-pub use transform::{CheckpointFn, ScanFn};
+pub use transform::{CheckpointFn, GradientFn, ScanFn};
 
 use std::sync::Arc;
 
@@ -271,7 +272,8 @@ enum Op<T: Float> {
         gamma: usize,
         beta: usize,
         /// Offset of the per-channel means and inverse deviations in
-        /// `consts`.
+        /// `consts`, followed by `eps` and the share of a batch in running
+        /// averages.
         at: usize,
         train: bool,
     },
@@ -1919,6 +1921,19 @@ impl<T: Float> Tape<T> {
         fixed: Option<(&[f64], &[f64])>,
         batch: &mut [f64],
     ) -> Result<Var> {
+        self.batch_norm_of(x, [gamma, beta], [eps, 0.1], fixed, batch)
+    }
+
+    /// The same, where a batch counts for a share `momentum` of running
+    /// averages, for those that take the steps of this tape elsewhere.
+    pub(crate) fn batch_norm_of(
+        &mut self,
+        x: Var,
+        [gamma, beta]: [Var; 2],
+        [eps, momentum]: [f64; 2],
+        fixed: Option<(&[f64], &[f64])>,
+        batch: &mut [f64],
+    ) -> Result<Var> {
         let s = self.shape_of(x)?;
         let (n, c) = match *s.dims() {
             [n, c, ..] => (n, c),
@@ -1948,6 +1963,7 @@ impl<T: Float> Tape<T> {
         }
         let at = self.consts.len();
         self.consts.resize(at + 2 * c, T::ZERO);
+        self.consts.extend([eps, momentum].map(T::from_f64));
         {
             let xd = self.nodes[x.0].value.data();
             let stats = &mut self.consts[at..at + 2 * c];

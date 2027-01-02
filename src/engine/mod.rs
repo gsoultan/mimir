@@ -36,9 +36,10 @@ mod attn;
 mod backend;
 mod eval;
 mod extra;
-mod gomath;
+pub(crate) mod gomath;
 mod gpu;
 mod graph;
+mod group;
 mod half;
 mod layout;
 mod mesh;
@@ -50,9 +51,10 @@ mod view;
 mod whole;
 mod window;
 
+pub(crate) use backend::rand_from;
 pub(crate) use eval::{simd, wide, EOp, Job};
 pub use extra::{Attention, Pattern};
-pub use gpu::{default_device, device_clock, devices, set_default_device, Device};
+pub use gpu::{default_device, device_clock, devices, gpus, set_default_device, Device};
 #[cfg(test)]
 pub(crate) use gpu::{pupils, school, school_names, seers, tensor_cores, twins};
 pub(crate) use gpu::{
@@ -61,6 +63,7 @@ pub(crate) use gpu::{
     Take, TreePlan, Values, BATCH, KNOTS, MAX_DEPTH, PAIRED, PICTURE_SHARD,
 };
 pub use graph::{DType, Engine, Lazy, Mark};
+pub use group::{Group, Reduction};
 pub use mesh::{Mesh, MeshStep, Spec, Traffic};
 pub(crate) use slices::Tape;
 pub use view::{Dims, MAX_RANK};

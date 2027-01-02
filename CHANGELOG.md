@@ -15,10 +15,34 @@ to v0.6.0, whose code stays under its tags.
   with the current PyTorch, a billion rows in flat memory, and benchmarks against the main
   branch. New ones compile every GPU kernel with NVIDIA's and AMD's own compilers.
 
+- [`docs/FROM_GO.md`](docs/FROM_GO.md) lists all 1,498 public functions, methods and types
+  of Go mimir v0.6.0 with their place in this crate. `cargo doc` checks the links.
+
 ## Unreleased: everything that Go mimir does
 
 Go mimir could do some things that this crate could not. It now can.
 
+- **Batch normalization learns across split devices**: `train::Sharded` keeps the running
+  means and variances of every layer that has them and gives them back with the weights.
+- **Groups of devices** (`engine::Group`): sum, mean, largest or smallest over all of them,
+  one to all, gather, reduce and scatter. Two cards of one kind copy directly to each other,
+  here and under a `Mesh`; before, every copy went through the processor's memory.
+- **Steps recorded as CUDA and ROCm graphs**: the driver then starts a whole step with one
+  call. It is off until its gain is measured on a real card; `MIMIR_CUDA_GRAPHS=1` and
+  `MIMIR_ROCM_GRAPHS=1` turn it on.
+- **Go's random numbers**: `random::Pcg`, `Rng::manual_seed`, `Rng::layer_seed`,
+  `Tensor::randn_seeded` and `nn::Dropout::seeded` give the numbers that Go mimir gives for
+  the same seed.
+- **Gaps in tables**: naive Bayes takes missing values (`.missing(true)`), and `ml::Filled` gives
+  them to any other model, in its `.mim` file as well.
+- **Trees to look into**: `trees()` of a fitted forest, boosting or survival forest gives
+  every question, leaf and line.
+- **LoRA adapters of `.mim` models**: `model::Model::with_adapter`.
+- **Functions with a gradient of their own** (`tensor::Tape::with_gradient`), scans that keep
+  only some steps, products rounded to 16 bits (`tensor::set_matmul_bf16`), and batches read
+  from tensors in mapped files (`data::MappedTensors`).
+- **The GPU tests on Modal** are a workflow again, `.github/workflows/cuda.yml`. Only a
+  person starts it.
 - **Teaching models from scratch**, into files that the loaders open: a small language
   model of Llama's shape (`llm::teach`), Whisper (`audio::teach_whisper`), CLIP
   (`vision::teach_clip`), encoders for search and re-rankers (`text::teach_encoder`),

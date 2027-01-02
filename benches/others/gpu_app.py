@@ -9,6 +9,7 @@ and then runs what is asked for on one GPU:
 
 - `machine`: what the machine is;
 - `tests`: the tests of the code for GPUs;
+- `graphs`: a step of a deep, narrow network, launched as one graph and kernel by kernel;
 - `clock`: where the GPU's time goes in mimir's fits, kernel by kernel;
 - `tables`: `examples/against_others.rs` and the libraries that `--libraries` names, on
   tables of a million rows, each line as `watch.py` writes it;
@@ -135,6 +136,7 @@ def commands(what, libraries, repeats):
     return "\n".join({
         "machine": "nvidia-smi; lscpu | head -n 20; nproc; ldconfig -p | grep -E 'nvrtc|cublas'",
         "tests": "$BIN/tests engine::gpu cnn::forged mlp::forged --nocapture --test-threads 1",
+        "graphs": "$BIN/tests engine::gpu::tests::steps_by_graphs --ignored --nocapture",
         "tables": "\n".join(tables),
         "pictures": "\n".join(pictures),
         "clock": "\n".join(tables[:1] + pictures[:2] + clock),

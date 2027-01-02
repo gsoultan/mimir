@@ -169,7 +169,7 @@ Every distribution gets the same API: `pdf`/`pmf`, `ln_pdf`, `cdf`, `sf`, `ppf`,
 - [x] Training loop with checkpoints, replicas and memory budgets, and data streams from memory, CSV, Parquet and IDX files, compressed or not (Go mimir's `nn.Fit` and `data`).
 - [x] Model files: every operation and composite of `.mim`, weights by name, and language models (Llama, Qwen 2/3, Gemma 2/3, Phi 3) that generate, score, fine-tune with LoRA, merge, quantize and save.
 - [x] Networks of `.mim` files: encoders for search and re-rankers (BERT, Nomic BERT, XLM-RoBERTa), CLIP, Whisper, and a vision-language model of CLIP and a language model, with training of its projector and of LoRA pairs.
-- [x] Sharding of the engine's tensors over a mesh of devices: data-parallel, tensor-parallel and fully sharded training, with results of one device.
+- [x] Sharding of the engine's tensors over a mesh of devices: data-parallel, tensor-parallel and fully sharded training, batch normalization included, with results of one device; sums, means and copies among a group of devices, straight from card to card.
 - [x] GPUs for the engine and every model on it: CUDA, ROCm and Metal, with kernels generated from the graph, loaded at run time without a crate or a link dependency.
 - [x] Import of GGUF, safetensors and ONNX files as `.mim` files (`model::import`).
 - [x] AutoML: search over boosted trees, forests, linear models, SVMs, k-NN and naive Bayes by cross-validated log loss or RMSE (held-out fifth past 20 000 rows), with greedy ensemble selection (Caruana et al. 2004).

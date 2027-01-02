@@ -22,6 +22,7 @@
 
 use super::backend::Buf;
 use super::eval::{max, wide};
+use super::gpu::Peers;
 use super::graph::{Engine, NONE};
 use super::layout::{Layout, Lists};
 use super::view::{Dims, MAX_RANK};
@@ -115,6 +116,13 @@ pub(super) struct Move {
     fold: Fold,
     /// The elements a device sends.
     pub(super) sent: usize,
+    /// The only device whose part is read, if not all are.
+    only: Option<usize>,
+}
+
+/// The node of device `r` among those of all, or the one that all share.
+pub(super) fn node(at: &[u32], r: usize) -> u32 {
+    at.get(r).or(at.first()).copied().unwrap_or(NONE)
 }
 
 /// The runs `(start, length, rank, place)` of a dimension of `n` that the
@@ -232,18 +240,44 @@ impl Move {
                 (true, true) => Fold::MaxI,
             },
             sent: a.numel(),
+            only: None,
+        }
+    }
+
+    /// Copies all `n` elements that `root` has to each of the devices.
+    pub(super) fn from_one(devices: usize, root: usize, n: usize) -> Self {
+        let reads = || Reads {
+            first: root,
+            runs: Vec::new(),
+        };
+        Self {
+            from: Layout::COPY,
+            to: Layout::COPY,
+            n,
+            outer: 0,
+            block: n,
+            src: [1; MAX_RANK],
+            dst: [1; MAX_RANK],
+            parts: (0..devices).map(|_| Ok(reads())).collect(),
+            sum: vec![0],
+            fold: Fold::Add,
+            sent: n,
+            only: Some(root),
         }
     }
 
     /// Fills the buffers `outs` of the devices from the memory of their
-    /// nodes `at`. `lent` has room for a buffer of each.
+    /// nodes `at`, one of each or one for all. `lent` has room for a buffer of each.
     pub(super) fn run(
         &self,
         all: &mut [Engine],
-        at: u32,
+        at: &[u32],
         outs: &[u32],
         lent: &mut [Buf],
     ) -> Result<()> {
+        if let Some(done) = self.across(all, at, outs, lent) {
+            return done;
+        }
         // The outputs are out of the engines while all of these are read.
         for ((e, &o), l) in all.iter_mut().zip(outs).zip(lent.iter_mut()) {
             std::mem::swap(e.pool.get_mut(o), l);
@@ -252,15 +286,16 @@ impl Move {
         let make = each(lent, 0, &|rank, b: &mut Buf| match &self.parts[rank] {
             Ok(p) => {
                 // Every part it may read, checked once.
-                for e in read {
-                    let b = e.g.nodes[at as usize].buf;
-                    if b == NONE || e.pool.get(b).words().len() < self.sent {
+                for (r, e) in read.iter().enumerate() {
+                    let b = e.g.nodes.get(node(at, r) as usize).map_or(NONE, |n| n.buf);
+                    let read = self.only.is_none_or(|o| o == r);
+                    if read && (b == NONE || e.pool.get(b).words().len() < self.sent) {
                         return Err(LOST);
                     }
                 }
                 let part = |rank: usize, from: usize, n: usize| {
                     let e = &read[rank];
-                    &e.pool.get(e.g.nodes[at as usize].buf).words()[from..from + n]
+                    &e.pool.get(e.g.nodes[node(at, rank) as usize].buf).words()[from..from + n]
                 };
                 self.make(p, &part, b.first_mut(self.n)?);
                 Ok(())
@@ -288,6 +323,115 @@ impl Move {
             }
         }
         make.and(copy)
+    }
+
+    /// The same with copies from GPU to GPU, which this machine's memory has no
+    /// part in, or nothing if the devices cannot, or if there were too many
+    /// small ones.
+    fn across(
+        &self,
+        all: &mut [Engine],
+        at: &[u32],
+        outs: &[u32],
+        lent: &mut [Buf],
+    ) -> Option<Result<()>> {
+        /// The most copies to a device.
+        const MOST: usize = 256;
+        let (sum, leads) = (self.sum.len(), self.parts.iter());
+        for p in leads.filter_map(|p| p.as_ref().ok()) {
+            let mut n = 0;
+            self.spans(0, p, [0; 3], &mut |_| {
+                n += 1;
+                Ok(())
+            })
+            .ok()?;
+            if n * sum > MOST {
+                return None;
+            }
+        }
+        for ((e, &o), l) in all.iter_mut().zip(outs).zip(lent.iter_mut()) {
+            std::mem::swap(e.pool.get_mut(o), l);
+        }
+        let done = (|| {
+            let read: &[Engine] = all;
+            let peers = Peers::new(read, at, self.only, self.sent, lent, self.n)?;
+            Some(self.send(&peers, lent))
+        })();
+        for ((e, &o), l) in all.iter_mut().zip(outs).zip(lent.iter_mut()) {
+            std::mem::swap(e.pool.get_mut(o), l);
+        }
+        done
+    }
+
+    fn send(&self, peers: &Peers<'_>, lent: &mut [Buf]) -> Result<()> {
+        peers.moved();
+        peers.meet()?;
+        for (rank, b) in lent.iter_mut().enumerate() {
+            let Ok(p) = &self.parts[rank] else { continue };
+            for (k, &s) in self.sum.iter().enumerate() {
+                // The first part lies in the result, and the others are put on
+                // it one by one, in the order of the devices.
+                if k > 0 {
+                    peers.room(rank, self.n)?;
+                }
+                self.spans(0, p, [p.first, 0, 0], &mut |[from, src, dst, n]| {
+                    peers.pull(rank, b, k > 0, from + s, [src, dst, n])
+                })?;
+                if k > 0 {
+                    let max = matches!(self.fold, Fold::Max | Fold::MaxI);
+                    let int = matches!(self.fold, Fold::AddI | Fold::MaxI);
+                    peers.fold(rank, b, self.n, max, int)?;
+                }
+            }
+        }
+        // What a device does from now on waits until the others have read it.
+        peers.meet()?;
+        let leads = || self.parts.iter().enumerate();
+        for (rank, lead) in leads().filter_map(|(r, p)| Some((r, *p.as_ref().err()?))) {
+            // The first of those that have the same part comes first.
+            let (before, from) = lent.split_at_mut(rank);
+            peers.take(&mut from[0], lead, &before[lead], self.n)?;
+        }
+        if leads().any(|(_, p)| p.is_err()) {
+            peers.meet()?;
+        }
+        Ok(())
+    }
+
+    /// Calls `f` with the device, the first element there and here, and the
+    /// number of elements of each run that a part is made of, as
+    /// [`walk`](Self::walk) goes over them.
+    fn spans(
+        &self,
+        d: usize,
+        p: &Reads,
+        at: [usize; 3],
+        f: &mut dyn FnMut([usize; 4]) -> Result<()>,
+    ) -> Result<()> {
+        if d == self.outer {
+            return f([
+                at[0],
+                at[1],
+                at[2],
+                if d == 0 { self.n } else { self.block },
+            ]);
+        }
+        for r in &p.runs[d] {
+            let at = [
+                at[0] + r.rank,
+                at[1] + r.src * self.src[d],
+                at[2] + r.dst * self.dst[d],
+            ];
+            if d + 1 == self.outer {
+                f([at[0], at[1], at[2], r.len * self.block])?;
+                continue;
+            }
+            for i in 0..r.len {
+                let at = [at[0], at[1] + i * self.src[d], at[2] + i * self.dst[d]];
+                self.spans(d + 1, p, at, f)?;
+            }
+        }
+        Ok(())
     }
 
     /// The part of `rank` of a tensor that `part` gives the elements of, by

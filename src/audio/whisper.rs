@@ -129,7 +129,7 @@ pub(super) fn feature_mel(cfg: &WhisperConfig) -> Result<MelSpectrogram> {
         ..Mel::new(cfg.rate as u32)
     };
     let log = |p: f64| p.max(1e-10).log10();
-    MelSpectrogram::with(mel, &filters(cfg), log)
+    MelSpectrogram::with(mel, &filters([cfg.rate, cfg.fft, cfg.mels]), log)
 }
 
 /// Whisper's log-mel spectrogram of a window of samples into `out`,
@@ -165,11 +165,36 @@ pub(super) fn log_mel(
     Ok(())
 }
 
+/// The mel filters of Whisper's feature extractor for sound of `rate`
+/// samples a second and spectra of `fft` samples, `[mels, fft / 2 + 1]`:
+/// triangles on Slaney's scale from 0 to half the rate, each of an area of
+/// 1, as librosa's `filters.mel` and Hugging Face's `mel_filter_bank` have
+/// them.
+///
+/// ```
+/// let f = mimir::audio::whisper_mel_filters(16_000, 400, 80)?;
+/// assert_eq!(f.len(), 80 * 201);
+/// # Ok::<(), mimir::StatError>(())
+/// ```
+///
+/// # Errors
+///
+/// [`StatError::InvalidParameter`] for a size of 0, or an `fft` of 1.
+#[allow(clippy::cast_possible_truncation)]
+pub fn whisper_mel_filters(rate: usize, fft: usize, mels: usize) -> Result<Vec<f32>> {
+    if rate < 2 || fft < 2 || mels == 0 {
+        return Err(StatError::InvalidParameter("mel filters need sizes"));
+    }
+    let turned = filters([rate, fft, mels]);
+    let each = (0..mels).flat_map(|k| turned.iter().skip(k).step_by(mels));
+    Ok(each.map(|&v| v as f32).collect())
+}
+
 /// The mel filters of Whisper's feature extractor, `[bins, mels]`: triangles
 /// on Slaney's scale from 0 to half the rate, each of an area of 1, as
 /// librosa has them.
 #[allow(clippy::cast_precision_loss)]
-fn filters(c: &WhisperConfig) -> Vec<f64> {
+fn filters([rate, fft, mels]: [usize; 3]) -> Vec<f64> {
     let step = 6.4f64.ln() / 27.0;
     let mel = |hz: f64| {
         if hz < 1000.0 {
@@ -185,16 +210,16 @@ fn filters(c: &WhisperConfig) -> Vec<f64> {
             1000.0 * (step * (m - 15.0)).exp()
         }
     };
-    let bins = c.fft / 2 + 1;
-    let top = mel(c.rate as f64 / 2.0);
-    let at = |i: usize| hertz(top * i as f64 / (c.mels + 1) as f64);
-    let mut out = vec![0.0; bins * c.mels];
-    for k in 0..c.mels {
+    let bins = fft / 2 + 1;
+    let top = mel(rate as f64 / 2.0);
+    let at = |i: usize| hertz(top * i as f64 / (mels + 1) as f64);
+    let mut out = vec![0.0; bins * mels];
+    for k in 0..mels {
         let (a, b, z) = (at(k), at(k + 1), at(k + 2));
         for i in 0..bins {
-            let f = (c.rate / 2) as f64 * i as f64 / (bins - 1) as f64;
+            let f = (rate / 2) as f64 * i as f64 / (bins - 1) as f64;
             let (up, down) = ((f - a) / (b - a), (z - f) / (z - b));
-            out[i * c.mels + k] = up.min(down).max(0.0) * 2.0 / (z - a);
+            out[i * mels + k] = up.min(down).max(0.0) * 2.0 / (z - a);
         }
     }
     out

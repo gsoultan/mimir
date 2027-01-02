@@ -15,7 +15,7 @@
 //! Agglomerative (hierarchical) clustering.
 
 use super::knn::Distance;
-use super::{check_train, par, try_vec};
+use super::{check_len, check_train, par, try_vec, FittedKMeans};
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
 
@@ -151,6 +151,74 @@ impl FittedAgglomerative {
     /// The number of clusters.
     pub fn n_clusters(&self) -> usize {
         self.n_clusters
+    }
+
+    /// The same tree cut into `k` clusters, without learning again.
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::InvalidParameter`] if `k` is 0 or more than the rows.
+    pub fn cut(&self, k: usize) -> Result<Self> {
+        let n = self.labels.len();
+        if k == 0 || k > n {
+            return Err(StatError::InvalidParameter(
+                "n_clusters must be between 1 and the row count",
+            ));
+        }
+        let mut parent: Vec<u32> = (0..n as u32).collect();
+        // A row of each cluster that a merge made.
+        let mut row = Vec::with_capacity(n - k);
+        for m in &self.merges[..n - k] {
+            let of = |c: usize| if c < n { c as u32 } else { row[c - n] };
+            let (a, b) = (of(m.a), of(m.b));
+            let (a, b) = (find(&mut parent, a), find(&mut parent, b));
+            parent[b as usize] = a;
+            row.push(a);
+        }
+        let mut labels = try_vec(n, 0usize)?;
+        assign_labels(&mut parent, &mut labels)?;
+        Ok(Self {
+            labels,
+            merges: self.merges.clone(),
+            n_clusters: k,
+        })
+    }
+
+    /// The mean of each cluster's rows of `x`, the training rows, as a model
+    /// that gives new rows the cluster of the nearest and that can be saved.
+    ///
+    /// ```
+    /// use mimir::linalg::Matrix;
+    /// use mimir::ml::{AgglomerativeClustering, Predict};
+    ///
+    /// # fn main() -> mimir::Result<()> {
+    /// let x = Matrix::from_rows(&[vec![0.0], vec![0.1], vec![5.0], vec![5.2], vec![9.0]])?;
+    /// let m = AgglomerativeClustering::new(3).fit(&x)?;
+    /// let two = m.cut(2)?;
+    /// assert_eq!(two.labels(), [0, 0, 1, 1, 1]);
+    /// let new = Matrix::from_rows(&[vec![0.4], vec![6.0]])?;
+    /// assert_eq!(two.centers(&x)?.predict(&new)?, [0, 1]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::DimensionMismatch`] if `x` has not as many rows.
+    pub fn centers(&self, x: &Matrix) -> Result<FittedKMeans> {
+        check_train(x)?;
+        check_len(self.labels.len(), x.rows())?;
+        let mut centers = Matrix::try_zeros(self.n_clusters, x.cols())?;
+        let mut count = try_vec(self.n_clusters, 0.0)?;
+        for (i, &c) in self.labels.iter().enumerate() {
+            count[c] += 1.0;
+            for (m, v) in centers.row_mut(c).iter_mut().zip(x.row(i)) {
+                *m += (v - *m) / count[c];
+            }
+        }
+        let off = |(i, &c): (usize, &usize)| super::sq_dist(x.row(i), centers.row(c));
+        let inertia = self.labels.iter().enumerate().map(off).sum();
+        Ok(FittedKMeans::of(centers, inertia))
     }
 }
 

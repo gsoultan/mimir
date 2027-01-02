@@ -236,8 +236,9 @@ impl Mesh {
     }
 
     /// [`new`](Mesh::new) with these devices, in row-major order; the list
-    /// repeats if the grid has more. Parts move between GPUs through the
-    /// memory of the CPU.
+    /// repeats if the grid has more. Parts move from GPU to GPU
+    /// directly where all are CUDA devices, or all ROCm devices, and else
+    /// through the memory of the CPU.
     ///
     /// # Errors
     ///
@@ -1023,7 +1024,7 @@ impl Mesh {
             *o = n.buf;
         }
         self.traffic = shift(self.traffic, m, self.grid.devices);
-        m.run(&mut self.shards, from, &self.outs, &mut self.lent)
+        m.run(&mut self.shards, &[from], &self.outs, &mut self.lent)
     }
 
     /// Runs a recorded step again.

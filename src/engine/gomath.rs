@@ -351,7 +351,7 @@ pub(super) fn sin_cos(x: f64) -> (f64, f64) {
 }
 
 /// Go's `math.Log(x)` for a positive finite `x`.
-pub(super) fn ln(x: f64) -> f64 {
+pub(crate) fn ln(x: f64) -> f64 {
     let (frac, exp) = frexp(x);
     log_parts(frac, exp)
 }

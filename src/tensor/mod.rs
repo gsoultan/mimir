@@ -49,6 +49,7 @@ pub(crate) mod fast;
 pub(crate) mod gemm;
 mod gemm64;
 pub mod half;
+mod halves;
 pub(crate) mod kernels;
 mod qkernel;
 pub mod quant;
@@ -60,8 +61,12 @@ pub(crate) mod wide;
 
 pub use dual::Dual;
 pub use half::{Bf16, F16};
+pub use halves::{matmul_bf16, set_matmul_bf16};
 pub use quant::{QMatrix, QScratch, QType};
-pub use tape::{CheckpointFn, Conv1d, Conv2d, Conv3d, Pool2d, Recorded, ScanFn, Tape, Var};
+pub(crate) use tape::Norm;
+pub use tape::{
+    CheckpointFn, Conv1d, Conv2d, Conv3d, GradientFn, Pool2d, Recorded, ScanFn, Tape, Var,
+};
 pub use transform::{hessian, hvp, jacobian, jacobian_fwd, jvp, vjp};
 
 use crate::error::{Result, StatError};
@@ -612,8 +617,48 @@ impl<T: Float> Tensor<T> {
         Ok(t)
     }
 
+    /// The uniform numbers from `[0, 1)` of Go mimir's
+    /// `tensor.Rand(seed, dims...)`, which are those of
+    /// [`Engine::rand`](crate::engine::Engine::rand): the same for a seed,
+    /// whatever was drawn before.
+    ///
+    /// # Errors
+    ///
+    /// As [`zeros`](Self::zeros).
+    pub fn rand_seeded(seed: u64, dims: &[usize]) -> Result<Self> {
+        Self::seeded(seed, dims, false)
+    }
+
+    /// The standard normal numbers of Go mimir's
+    /// `tensor.Randn(seed, dims...)`.
+    ///
+    /// # Errors
+    ///
+    /// As [`zeros`](Self::zeros).
+    pub fn randn_seeded(seed: u64, dims: &[usize]) -> Result<Self> {
+        Self::seeded(seed, dims, true)
+    }
+
+    fn seeded(seed: u64, dims: &[usize], normal: bool) -> Result<Self> {
+        let mut t = Self::zeros(dims)?;
+        let mut block = [0.0f32; 1024];
+        let mut at = 0;
+        for to in t.data.chunks_mut(block.len()) {
+            let from = &mut block[..to.len()];
+            crate::engine::rand_from(seed, normal, at, from);
+            for (v, &x) in to.iter_mut().zip(from.iter()) {
+                *v = T::from_f64(f64::from(x));
+            }
+            at += to.len();
+        }
+        Ok(t)
+    }
+
     /// Standard normal draws.
     pub fn randn(dims: &[usize], rng: &mut Rng) -> Result<Self> {
+        if let Some(seed) = rng.next_seed() {
+            return Self::randn_seeded(seed, dims);
+        }
         let mut t = Self::zeros(dims)?;
         for v in &mut t.data {
             *v = T::from_f64(rng.standard_normal());

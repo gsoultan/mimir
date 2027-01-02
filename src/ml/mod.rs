@@ -64,10 +64,14 @@
 //! machines, linked by a [`TcpGroup`] or any other [`Group`].
 //!
 //! Linear models, trees, networks, naive Bayes, k-NN, k-means, support vector
-//! machines, PCA, Gaussian mixtures and isolation forests are saved as `.mim`
-//! files by [`Export`] and read again by [`Restore`]. [`TableModel`] opens any
+//! machines, PCA, Gaussian mixtures, isolation forests and local outlier
+//! factors are saved as `.mim` files by [`Export`] and read again by [`Restore`]. [`TableModel`] opens any
 //! of these files without being told which kind it holds, but for those of
 //! networks for pictures.
+//!
+//! Trees learn from missing values. [`Filled`] lets any other model learn from
+//! rows with them, and naive Bayes can leave them out
+//! ([`GaussianNb::missing`]).
 //!
 //! Trees grow on histograms of binned features; see the tree types' docs for
 //! the details.
@@ -76,6 +80,7 @@ mod agglomerative;
 mod cnn;
 mod dbscan;
 mod dense;
+mod filled;
 mod gmm;
 mod kdtree;
 mod kernel;
@@ -98,7 +103,8 @@ mod tree;
 
 pub use agglomerative::{AgglomerativeClustering, FittedAgglomerative, Linkage, Merge};
 pub use cnn::{ConvClassifier, FittedConvClassifier, PictureFiles, Pictures};
-pub use dbscan::{Dbscan, FittedDbscan};
+pub use dbscan::{Dbscan, DbscanGroups, FittedDbscan};
+pub use filled::Filled;
 pub use gmm::{CovarianceType, FittedGaussianMixture, GaussianMixture};
 pub use kmeans::{FittedKMeans, KMeans};
 pub use knn::{
@@ -120,14 +126,15 @@ pub use svm::{
 };
 pub use table::{Answers, TableModel};
 pub use tcp::TcpGroup;
-pub(crate) use tree::Shared;
+pub(crate) use tree::{check_tree_predict, check_tree_rows, Shared};
 pub use tree::{
-    load_xgboost, xgboost_params, Category, ClassCriterion, DecisionTreeClassifier,
+    load_xgboost, xgboost_params, Categories, Category, ClassCriterion, DecisionTreeClassifier,
     DecisionTreeRegressor, FittedDecisionTreeClassifier, FittedDecisionTreeRegressor,
     FittedGradientBoostingClassifier, FittedGradientBoostingRegressor, FittedIsolationForest,
-    FittedRandomForestClassifier, FittedRandomForestRegressor, GradientBoostingClassifier,
-    GradientBoostingRegressor, Group, IsolationForest, Loss, MaxFeatures, RandomForestClassifier,
-    RandomForestRegressor, XgboostConfig, XgboostEstimator, XgboostModel,
+    FittedRandomForestClassifier, FittedRandomForestRegressor, FittedTree,
+    GradientBoostingClassifier, GradientBoostingRegressor, Group, IsolationForest, LinePart, Loss,
+    MaxFeatures, Question, RandomForestClassifier, RandomForestRegressor, TreeNode, XgboostConfig,
+    XgboostEstimator, XgboostModel,
 };
 
 use crate::error::{Result, StatError};

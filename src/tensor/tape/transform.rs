@@ -24,6 +24,11 @@ use crate::tensor::{Float, Shape};
 /// as inputs), so it can run again for the gradient.
 pub type CheckpointFn<T> = fn(&mut Tape<T>, &[Var]) -> Result<Var>;
 
+/// The gradients of an operation's inputs, for [`Tape::with_gradient`]: from
+/// the gradient of its result, its inputs and its result, one for each input,
+/// shaped like it, where it has one. It reads nothing else.
+pub type GradientFn<T> = fn(&mut Tape<T>, Var, &[Var], Var, &mut [Option<Var>]) -> Result<()>;
+
 /// A step of [`Tape::scan_every`]: from the carry, the slices of `xs` and
 /// the values of `with`, the next carry and the step's output. It reads
 /// nothing else, so it can run again for the gradient.
@@ -37,6 +42,8 @@ const MAX_INPUTS: usize = 8;
 pub(super) enum Again<T: Float> {
     /// A function of its inputs.
     Of(CheckpointFn<T>),
+    /// A function with its own rule for the gradient, which alone runs again.
+    Ruled(CheckpointFn<T>, GradientFn<T>),
     /// Steps of a loop over the first `xs` inputs after the carry, of which
     /// the others go to every step: the carry after them, and then the
     /// outputs stacked, all in one row.
@@ -51,7 +58,7 @@ pub(super) enum Again<T: Float> {
 impl<T: Float> Again<T> {
     fn run(self, tape: &mut Tape<T>, v: &[Var], shapes: &mut [Shape; 2]) -> Result<Var> {
         match self {
-            Again::Of(f) => f(tape, v),
+            Again::Of(f) | Again::Ruled(f, _) => f(tape, v),
             Again::Steps {
                 step,
                 xs,
@@ -79,6 +86,52 @@ impl<T: Float> Tape<T> {
     /// to its output, for one more forward pass. At most 8 inputs.
     pub fn checkpoint(&mut self, f: CheckpointFn<T>, inputs: &[Var]) -> Result<Var> {
         self.forget(Again::Of(f), inputs, &mut Default::default())
+    }
+
+    /// `f(inputs)`, whose gradients are what `rule` says and not what its
+    /// operations would give (PyTorch's `torch.autograd.Function`, Go mimir's
+    /// `tensor.Func`): for a gradient that is worked out by hand, or one that
+    /// is made up, such as one turned around. At most 8 inputs. What else the two
+    /// need goes in as inputs without a gradient.
+    ///
+    /// ```
+    /// use mimir::tensor::{Tape, Tensor, Var};
+    ///
+    /// # fn main() -> mimir::Result<()> {
+    /// // Nothing on the way there, and the gradient turned around on the way
+    /// // back, as domain-adversarial networks have it.
+    /// fn same(t: &mut Tape<f32>, x: &[Var]) -> mimir::Result<Var> {
+    ///     t.scale(x[0], 1.0)
+    /// }
+    /// fn turned(
+    ///     t: &mut Tape<f32>,
+    ///     g: Var,
+    ///     _x: &[Var],
+    ///     _y: Var,
+    ///     grads: &mut [Option<Var>],
+    /// ) -> mimir::Result<()> {
+    ///     grads[0] = Some(t.scale(g, -1.0)?);
+    ///     Ok(())
+    /// }
+    ///
+    /// let mut tape = Tape::<f32>::new();
+    /// let x = tape.param(Tensor::from_vec(&[2], vec![1.5, 2.5])?)?;
+    /// let y = tape.with_gradient(same, turned, &[x])?;
+    /// assert_eq!(tape.value(y)?.data(), [1.5, 2.5]);
+    /// let y = tape.scale(y, 5.0)?;
+    /// let loss = tape.sum_all(y)?;
+    /// tape.backward(loss)?;
+    /// assert_eq!(tape.grad(x), Some(&[-5.0, -5.0][..]));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn with_gradient(
+        &mut self,
+        f: CheckpointFn<T>,
+        rule: GradientFn<T>,
+        inputs: &[Var],
+    ) -> Result<Var> {
+        self.forget(Again::Ruled(f, rule), inputs, &mut Default::default())
     }
 
     /// The result of `f` without the values on the way to it.
@@ -138,12 +191,40 @@ impl<T: Float> Tape<T> {
         f.run(sub, &ins[..inputs.len()], shapes)
     }
 
+    /// The gradients that `rule` gives for the `inputs` of node `i`, on `sub`.
+    fn run_rule(
+        &self,
+        sub: &mut Tape<T>,
+        rule: GradientFn<T>,
+        inputs: &[Var],
+        (i, dy): (usize, &[T]),
+        grads: &mut [Option<Var>],
+    ) -> Result<()> {
+        sub.clear_all();
+        let mut ins = [Var(0); MAX_INPUTS];
+        for (d, &v) in ins.iter_mut().zip(inputs) {
+            *d = sub.leaf_slice(self.shape(v.0), self.data(v.0), false)?;
+        }
+        let y = sub.leaf_slice(self.shape(i), self.data(i), false)?;
+        let g = sub.leaf_slice(self.shape(i), dy, false)?;
+        rule(sub, g, &ins[..inputs.len()], y, grads)?;
+        for (g, v) in grads.iter().zip(inputs) {
+            if let Some(g) = g {
+                let (got, want) = (sub.shape_of(*g)?, self.shape(v.0));
+                if got != want {
+                    return Err(bad("a gradient is not shaped like its input"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn back_checkpoint(
         &mut self,
         f: Again<T>,
         at: usize,
         n: usize,
-        dy: &[T],
+        (i, dy): (usize, &[T]),
     ) -> Result<()> {
         let mut inputs = [Var(0); MAX_INPUTS];
         for (d, &i) in inputs.iter_mut().zip(&self.ids[at..at + n]) {
@@ -152,9 +233,14 @@ impl<T: Float> Tape<T> {
         let inputs = &inputs[..n];
         let mut sub = self.sub.take().unwrap_or_default();
         let r = (|| {
-            let y = self.run_sub(&mut sub, f, inputs, true, &mut Default::default())?;
-            if sub.ng(y.0) {
-                sub.backward_with(y, dy)?;
+            let mut ruled = [None; MAX_INPUTS];
+            if let Again::Ruled(_, rule) = f {
+                self.run_rule(&mut sub, rule, inputs, (i, dy), &mut ruled[..n])?;
+            } else {
+                let y = self.run_sub(&mut sub, f, inputs, true, &mut Default::default())?;
+                if sub.ng(y.0) {
+                    sub.backward_with(y, dy)?;
+                }
             }
             for (j, &v) in inputs.iter().enumerate() {
                 if !self.ng(v.0) {
@@ -162,7 +248,8 @@ impl<T: Float> Tape<T> {
                 }
                 let len = self.shape(v.0).numel();
                 let mut g = self.take(len)?;
-                if let Some(sg) = sub.grad(Var(j)) {
+                let own = ruled[j].map(|g| sub.data(g.0));
+                if let Some(sg) = own.or(sub.grad(Var(j))) {
                     g.copy_from_slice(sg);
                 }
                 self.acc(v.0, g);

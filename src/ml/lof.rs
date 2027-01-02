@@ -15,10 +15,13 @@
 //! Local outlier factor.
 
 use super::kdtree::KdTree;
-use super::knn::Distance;
+use super::knn::{measure, near, Distance};
+use super::saved::{Builder, Describe, Restore, Scaling, Tables, DAMAGED};
 use super::{check_len, check_predict, check_train, par, try_vec, with_scratch, Predict};
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
+use crate::model::Model;
+use mim::Opcode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Local outlier factor (Breunig et al., 2000), like scikit-learn's
@@ -143,6 +146,7 @@ impl LocalOutlierFactor {
             nof,
             offset,
             d,
+            scaling: None,
         })
     }
 }
@@ -157,6 +161,8 @@ pub struct FittedLof {
     nof: Vec<f64>,
     offset: f64,
     d: usize,
+    /// How Go mimir scaled the rows of a model that it learned.
+    scaling: Option<Scaling>,
 }
 
 impl FittedLof {
@@ -201,20 +207,33 @@ impl FittedLof {
         -(dens / f) / lrd
     }
 
-    /// Writes `−LOF` of each new row of `x`, measured against the training
-    /// rows (scikit-learn's `score_samples` with `novelty=True`). Never
-    /// allocates for `k ≤ 32`.
-    pub fn score_samples_into(&self, x: &Matrix, out: &mut [f64]) -> Result<()> {
+    /// Gives `tell` the score of every row of `x`, for each of `out`.
+    fn each<T: Send>(
+        &self,
+        x: &Matrix,
+        out: &mut [T],
+        tell: impl Fn(f64) -> T + Sync,
+    ) -> Result<()> {
         check_predict(x, self.d)?;
         check_len(x.rows(), out.len())?;
         let failed = AtomicBool::new(false);
+        // Where the neighbours are found, and the row scaled if need be.
+        let wide = if self.scaling.is_some() { self.d } else { 0 };
         par::rows(out, 1, self.k * self.d * 8, |first, block| {
             let r = with_scratch(self.k, (0.0, 0usize), |best| {
-                for (j, o) in block.iter_mut().enumerate() {
-                    *o = self.score_row(x.row(first + j), best);
-                }
+                with_scratch(wide, 0.0, |scaled| {
+                    for (j, o) in block.iter_mut().enumerate() {
+                        let mut row = x.row(first + j);
+                        if let Some(s) = &self.scaling {
+                            scaled.copy_from_slice(row);
+                            s.fit(scaled);
+                            row = scaled;
+                        }
+                        *o = tell(self.score_row(row, best));
+                    }
+                })
             });
-            if r.is_err() {
+            if !matches!(r, Ok(Ok(()))) {
                 failed.store(true, Ordering::Relaxed);
             }
         });
@@ -223,28 +242,109 @@ impl FittedLof {
         }
         Ok(())
     }
+
+    /// Writes `−LOF` of each new row of `x`, measured against the training
+    /// rows (scikit-learn's `score_samples` with `novelty=True`). Never
+    /// allocates for `k ≤ 64`.
+    pub fn score_samples_into(&self, x: &Matrix, out: &mut [f64]) -> Result<()> {
+        self.each(x, out, |score| score)
+    }
+
+    /// Takes the scaling away, for a caller that scales the rows itself.
+    pub(super) fn unscale(&mut self) -> Option<Scaling> {
+        self.scaling.take()
+    }
 }
 
 impl Predict for FittedLof {
     /// `true` for an outlier.
     type Output = bool;
     fn predict_into(&self, x: &Matrix, out: &mut [bool]) -> Result<()> {
-        check_predict(x, self.d)?;
-        check_len(x.rows(), out.len())?;
-        let failed = AtomicBool::new(false);
-        par::rows(out, 1, self.k * self.d * 8, |first, block| {
-            let r = with_scratch(self.k, (0.0, 0usize), |best| {
-                for (j, o) in block.iter_mut().enumerate() {
-                    *o = self.score_row(x.row(first + j), best) < self.offset;
-                }
-            });
-            if r.is_err() {
-                failed.store(true, Ordering::Relaxed);
-            }
-        });
-        if failed.into_inner() {
-            return Err(StatError::InvalidParameter("allocation too large"));
+        self.each(x, out, |score| score < self.offset)
+    }
+}
+
+/// A file has the tables of Go mimir's `cluster.OutlierModule`. Its output is
+/// each row's factor, about 1 for a row as crowded as its neighbours.
+impl Describe for FittedLof {
+    fn describe(&self, b: &mut Builder) -> Result<()> {
+        let rows = self.tree.rows()?;
+        let ((n, d), k) = (rows.shape(), self.k);
+        let metric = self.tree.metric;
+        let (name, p) = metric.named();
+        if metric != Distance::Euclidean {
+            b.own();
         }
-        Ok(())
+        b.shape(format!(
+            r#"{{"Features":{d},"Rows":{n},"K":{k},"Metric":"{name}","P":{p},"Offset":{}}}"#,
+            self.offset
+        ));
+        let mut x = b.input(d)?;
+        if let Some(s) = &self.scaling {
+            let mean = b.floats("Mean", &[1, d], s.shift().iter().copied())?;
+            let by = b.floats("Scale", &[1, d], s.by().iter().map(|v| 1.0 / v))?;
+            x = b.less(x, mean)?;
+            x = b.two(Opcode::MUL, x, by)?;
+        } else {
+            b.keep("Mean", &[1, d], (0..d).map(|_| 0.0));
+            b.keep("Scale", &[1, d], (0..d).map(|_| 1.0));
+        }
+        let table = b.floats("Rows", &[n, d], rows.as_slice().iter().copied())?;
+        let reach = b.floats("Reach", &[n], self.kdist.iter().copied())?;
+        let density = b.floats("Density", &[n], self.lrd.iter().copied())?;
+        b.keep("Score", &[self.nof.len()], self.nof.iter().copied());
+
+        let (at, far, within) = near(b, metric, x, table, &rows, k)?;
+        let reach = b.take(reach, at)?;
+        let mut reach = b.two(Opcode::MAX, reach, far)?;
+        let mut density = b.take(density, at)?;
+        if let Some(within) = within {
+            reach = b.two(Opcode::MUL, reach, within)?;
+            density = b.two(Opcode::MUL, density, within)?;
+        }
+        let each = b.number(1.0 / k as f64, 2)?;
+        let least = b.number(1e-10, 2)?;
+        let reach = b.reduce(reach, false, 1)?;
+        let reach = b.two(Opcode::MUL, reach, each)?;
+        let reach = b.two(Opcode::ADD, reach, least)?;
+        let density = b.reduce(density, false, 1)?;
+        let density = b.two(Opcode::MUL, density, each)?;
+        let y = b.two(Opcode::MUL, density, reach)?;
+        b.output("output", y)
+    }
+}
+
+/// Of Go mimir's files, the scores of the training rows are missing and the
+/// offset is −1.5.
+impl Restore for FittedLof {
+    fn restore(model: &Model) -> Result<Self> {
+        let t = Tables::of(model, "Density")?;
+        let (n, d, k) = (t.size("Rows")?, t.size("Features")?, t.size("K")?);
+        if n == 0 || d == 0 || k == 0 || k >= n {
+            return Err(DAMAGED);
+        }
+        let metric = measure(&t)?;
+        let tree = KdTree::new(&t.matrix("Rows", n, d)?, metric)?;
+        let (shift, by) = (t.floats("Mean", d)?, t.floats("Scale", d)?);
+        if by.iter().any(|v| *v < 0.0) {
+            return Err(DAMAGED);
+        }
+        let plain = shift.iter().all(|v| *v == 0.0) && by.iter().all(|v| *v == 1.0);
+        // A constant column counts for nothing.
+        let by = by.iter().map(|v| 1.0 / v).collect();
+        let nof = match t.len("Score") {
+            Some(m) if m == n => t.floats("Score", n)?,
+            _ => Vec::new(),
+        };
+        Ok(Self {
+            tree,
+            k,
+            kdist: t.floats("Reach", n)?,
+            lrd: t.floats("Density", n)?,
+            nof,
+            offset: t.number("Offset").unwrap_or(-1.5),
+            d,
+            scaling: (!plain).then(|| Scaling::new(shift, by)),
+        })
     }
 }

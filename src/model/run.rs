@@ -14,7 +14,7 @@
 
 //! Sessions: building the engine's graph from a model's, and running it.
 
-use super::load::{is_float, range, storage, Kind, Mode, Op, Program, Start};
+use super::load::{is_float, range, storage, Kind, Mode, Op, Program, Start, Stored};
 use super::{bad, Model};
 use crate::engine::{DType, Dims, EOp, Engine, Lazy, Mark, Mesh, Tape, MAX_RANK};
 use crate::error::{Result, StatError};
@@ -45,6 +45,10 @@ impl Feed<'_> {
     }
 }
 
+/// The matrices `A` and `B` and the scale of what an adapter adds to the
+/// products with a value.
+pub(super) type Pair = (u32, Lazy, Lazy, f32);
+
 /// A run compiled for inputs of some shapes.
 struct Step {
     ins: Vec<(Lazy, Dims)>,
@@ -61,6 +65,8 @@ pub struct Session {
     g: Engine,
     /// Weights and variables by value.
     fixed: Vec<Option<Lazy>>,
+    /// The pairs of an adapter.
+    pairs: Vec<Pair>,
     /// Where the runs' tensors start.
     base: Mark,
     steps: Vec<Step>,
@@ -85,7 +91,8 @@ impl std::fmt::Debug for Session {
     }
 }
 
-const NO_GRAPH: StatError = StatError::Unsupported("a graph: the file holds weights alone");
+pub(super) const NO_GRAPH: StatError =
+    StatError::Unsupported("a graph: the file holds weights alone");
 const BROKEN: StatError =
     StatError::InvalidParameter("a run failed while it wrote the variables: reset the session");
 
@@ -123,11 +130,16 @@ impl Session {
                 }
             };
         }
+        let mut pairs = Vec::with_capacity(model.0.pairs.len());
+        for x in &model.0.pairs {
+            pairs.push((x.value, x.a.leaf(&mut g)?, x.b.leaf(&mut g)?, x.scale));
+        }
         let base = g.mark();
         let (syms, values) = (p.bounds.len(), p.values.len());
         Ok(Self {
             g,
             fixed,
+            pairs,
             base,
             steps: Vec::new(),
             last: None,
@@ -328,6 +340,7 @@ impl Session {
             g: &mut self.g,
             env: &mut self.env,
             syms: &mut self.syms,
+            pairs: &self.pairs,
             limit: self.limit,
         };
         b.ops(&main.ops)?;
@@ -429,6 +442,11 @@ impl Model {
                 });
             }
         }
+        let mut pairs = Vec::with_capacity(self.0.pairs.len());
+        for x in &self.0.pairs {
+            let mut on = |t: &Stored| mesh.mapped(&t.map, t.at, t.dtype, &t.shape);
+            pairs.push((x.value, on(&x.a)?, on(&x.b)?, x.scale));
+        }
         let mut syms = vec![-1; p.bounds.len()];
         for (&v, &t) in p.values_of(&main.ins).iter().zip(ins) {
             bind(p, &mut syms, v, mesh.graph().shape(t)?.as_slice())?;
@@ -441,6 +459,7 @@ impl Model {
             g,
             env: &mut env,
             syms: &mut syms,
+            pairs: &pairs,
             limit: VALUE_BYTES,
         };
         b.ops(&main.ops)?;
@@ -512,6 +531,7 @@ pub(super) struct Build<'a> {
     pub(super) g: &'a mut Engine,
     env: &'a mut [Option<Lazy>],
     syms: &'a mut [i64],
+    pairs: &'a [Pair],
     limit: usize,
     /// Stands where there is no operand.
     none: Lazy,
@@ -613,6 +633,19 @@ impl<'a> Build<'a> {
         let t = match self.primitive(&op.kind, &a, ins, out)? {
             Some(t) => t,
             None => self.composite(&op.kind, &a)?,
+        };
+        let t = match ins
+            .get(1)
+            .and_then(|v| self.pairs.iter().find(|x| x.0 == *v))
+        {
+            Some(&(_, down, up, scale)) => {
+                let x = self.g.cast(a.at[0], DType::F32)?;
+                let d = self.g.matmul_exact(x, down)?;
+                let d = self.g.matmul_exact(d, up)?;
+                let d = self.g.mul_scalar(d, scale)?;
+                self.g.add(t, d)?
+            }
+            None => t,
         };
         self.set(out, t)
     }

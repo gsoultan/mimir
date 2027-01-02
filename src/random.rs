@@ -18,7 +18,16 @@
 //! produces the same stream on every platform, so models trained with a seed
 //! are reproducible. It is fast and statistically strong, but it is **not**
 //! cryptographically secure.
+//!
+//! [`Pcg`] draws the numbers of Go's `math/rand/v2`, and an [`Rng`] of
+//! [`manual_seed`](Rng::manual_seed) gives new layers the weights they had in
+//! Go mimir.
 
+mod go;
+
+pub use go::Pcg;
+
+use go::Seeds;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{invalid, Result};
@@ -61,17 +70,91 @@ pub struct Rng {
     s: [u64; 4],
     /// Second value from the last Box–Muller draw, if unused.
     cached_normal: Option<f64>,
+    /// Go mimir's seeds, for weights and masks.
+    seeds: Option<Seeds>,
 }
 
 impl Rng {
     /// All that decides the numbers to come, for checkpoints.
     pub(crate) fn state(&self) -> ([u64; 4], Option<f64>) {
-        (self.s, self.cached_normal)
+        match self.seeds {
+            Some(seeds) => (seeds.state(), None),
+            None => (self.s, self.cached_normal),
+        }
     }
 
     /// A generator in a given state, unless that is one it cannot be in.
     pub(crate) fn from_state(s: [u64; 4], cached_normal: Option<f64>) -> Option<Self> {
-        (s != [0; 4]).then_some(Self { s, cached_normal })
+        if let Some(seeds) = Seeds::of_state(s) {
+            return Some(Self::of_seeds(s[0] ^ s[1], seeds));
+        }
+        (s != [0; 4]).then_some(Self {
+            s,
+            cached_normal,
+            seeds: None,
+        })
+    }
+
+    fn of_seeds(seed: u64, seeds: Seeds) -> Self {
+        let mut r = Self::seed_from_u64(seed);
+        r.seeds = Some(seeds);
+        r
+    }
+
+    /// A generator from which new layers take the weights that Go mimir gave
+    /// them after `nn.ManualSeed(seed)`, if they are made in the same order.
+    /// Everything else draws from it as from
+    /// [`seed_from_u64`](Self::seed_from_u64).
+    ///
+    /// ```
+    /// use mimir::nn::Linear;
+    /// use mimir::random::Rng;
+    /// use mimir::tensor::Tape;
+    ///
+    /// // `nn.ManualSeed(1); nn.NewLinear(2, 3)` in Go.
+    /// let mut tape = Tape::<f32>::new();
+    /// let l = Linear::new(&mut tape, 2, 3, &mut Rng::manual_seed(1))?;
+    /// assert_eq!(tape.value(l.weight)?.dims(), [2, 3]);
+    /// # Ok::<(), mimir::StatError>(())
+    /// ```
+    #[must_use]
+    pub fn manual_seed(seed: u64) -> Self {
+        Self::of_seeds(
+            seed,
+            Seeds::Manual {
+                base: seed,
+                taken: 0,
+            },
+        )
+    }
+
+    /// The same for one layer, as Go mimir's option `nn.Seed(seed)`.
+    #[must_use]
+    pub fn layer_seed(seed: u64) -> Self {
+        Self::of_seeds(seed, Seeds::Own(seed))
+    }
+
+    /// Whether it gives the seeds of Go mimir.
+    pub(crate) fn seeded(&self) -> bool {
+        self.seeds.is_some()
+    }
+
+    /// The seed of Go mimir for the next weights, if it goes by those.
+    pub(crate) fn next_seed(&mut self) -> Option<u64> {
+        self.seeds.as_mut().map(Seeds::next)
+    }
+
+    /// The seed of Go mimir for the next mask of a dropout.
+    pub(crate) fn mask_seed(&mut self) -> Option<u64> {
+        self.seeds.as_mut().map(Seeds::mask)
+    }
+
+    /// A generator for the masks of a dropout whose seed this one gives.
+    pub(crate) fn masks(&mut self) -> Self {
+        match self.next_seed() {
+            Some(seed) => Self::manual_seed(seed),
+            None => Self::seed_from_u64(self.next_u64()),
+        }
     }
 
     /// A generator whose whole stream is determined by `seed`.
@@ -81,6 +164,7 @@ impl Rng {
         Self {
             s,
             cached_normal: None,
+            seeds: None,
         }
     }
 
@@ -162,6 +246,9 @@ impl Rng {
         }
         self.s = acc;
         self.cached_normal = None;
+        if let Some(Seeds::Manual { base: seed, .. } | Seeds::Own(seed)) = &mut self.seeds {
+            *seed = go::scrambled(*seed ^ JUMP[0]);
+        }
     }
 
     /// A uniform draw from `[0, 1)` with 53 bits of precision.
@@ -358,6 +445,7 @@ mod tests {
         let mut r = Rng {
             s: [1, 2, 3, 4],
             cached_normal: None,
+            seeds: None,
         };
         let expected = [11520u64, 0, 1509978240, 1215971899390074240];
         for e in expected {

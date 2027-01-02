@@ -40,6 +40,7 @@ pub mod tokenizer;
 mod unicode;
 mod unigram;
 
+pub use bpe::learn_clip_vocab;
 pub use embed::{chance, is_encoder, Encoder, EncoderArch, EncoderConfig, Pooling};
 pub use learn::{learn_merges, learn_pieces, Pieces, PIECE_BOS, PIECE_EOS, PIECE_UNK};
 pub use teach::{self_examples, teach_encoder, EncoderTeaching, Example, MIN_EXAMPLES};

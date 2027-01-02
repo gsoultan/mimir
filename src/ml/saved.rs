@@ -34,6 +34,9 @@ const SHAPE: &str = "mimir.shape";
 /// The key for the shape of a model that Go mimir has no such kind of.
 const OWN: &str = "ferrostat.shape";
 
+/// The table of what the missing values of each column count as.
+pub const GAPS: &str = "Gaps";
+
 /// The size of the first dimension of rows: as many as a run is given.
 pub const ROWS: i64 = -1;
 
@@ -54,6 +57,7 @@ pub struct Builder {
     key: &'static str,
     shape: String,
     about: mim::Metadata,
+    fill: Option<Vec<f64>>,
 }
 
 const FULL: StatError = StatError::Unsupported("a model too large for a file of its graph");
@@ -87,6 +91,7 @@ impl Builder {
             key: SHAPE,
             shape: String::new(),
             about: mim::Metadata::new(),
+            fill: None,
         }
     }
 
@@ -139,7 +144,18 @@ impl Builder {
     pub fn input(&mut self, width: usize) -> Result<V> {
         let v = self.value("input", DType::F32, &[ROWS, int(width)?], ValueKind::Input)?;
         self.main()?.inputs.push(v);
-        Ok(v)
+        let Some(fill) = self.fill.take() else {
+            return Ok(v);
+        };
+        let fill = self.floats(GAPS, &[1, width], fill)?;
+        let there = self.two(Opcode::CMPEQ, v, v)?;
+        self.choose(there, v, fill)
+    }
+
+    /// Has the next [`input`](Self::input) take each missing value as its
+    /// column's of `fill`.
+    pub fn gaps(&mut self, fill: &[f64]) {
+        self.fill = Some(fill.to_vec());
     }
 
     /// An input of any shape and type.
@@ -225,6 +241,16 @@ impl Builder {
             of: DType::F32,
             dims: dims.iter().map(|&d| d as u64).collect(),
             data: data.collect(),
+        });
+    }
+
+    /// Bytes that the graph has no use for.
+    pub fn keep_bytes(&mut self, name: &str, data: Vec<u8>) {
+        self.tables.push(Table {
+            name: name.to_owned(),
+            of: DType::U8,
+            dims: vec![data.len() as u64],
+            data,
         });
     }
 
@@ -696,6 +722,16 @@ impl<'a> Tables<'a> {
         self.file.tensor_data(&t).len().checked_div(bytes)
     }
 
+    /// The bytes of a table of them.
+    pub fn bytes(&self, name: &str) -> Result<&'a [u8]> {
+        let t = self.file.tensor(name).ok_or(DAMAGED)?;
+        if t.dtype == DType::U8 {
+            Ok(self.file.tensor_data(&t))
+        } else {
+            Err(DAMAGED)
+        }
+    }
+
     fn words(&self, name: &str, of: DType, len: usize) -> Result<&'a [[u8; 4]]> {
         let t = self.file.tensor(name).ok_or(DAMAGED)?;
         let (words, _) = self.file.tensor_data(&t).as_chunks::<4>();
@@ -809,6 +845,11 @@ pub struct Scaling {
 }
 
 impl Scaling {
+    /// Takes `shift` off and divides by `by`.
+    pub fn new(shift: Vec<f64>, by: Vec<f64>) -> Self {
+        Self { shift, by }
+    }
+
     /// That of the tables `Mean` and `Std`, unless it changes nothing.
     pub fn read(t: &Tables<'_>, d: usize) -> Result<Option<Self>> {
         let shift = t.floats("Mean", d)?;
@@ -829,6 +870,11 @@ impl Scaling {
     /// What a missing value counts as.
     pub fn shift(&self) -> &[f64] {
         &self.shift
+    }
+
+    /// What the values are divided by.
+    pub fn by(&self) -> &[f64] {
+        &self.by
     }
 
     pub fn fit(&self, row: &mut [f64]) {
@@ -879,14 +925,28 @@ pub fn middle(x: &Matrix) -> Vec<f64> {
 
 /// The squares of what each row is off the rows of `from`, `[k, d]`, times
 /// those of `weights`, and summed: `[rows, k]`. One row of `from` after
-/// another, as differences lose no digits and products would.
-pub fn squares(b: &mut Builder, x: V, from: V, weights: V, k: usize) -> Result<V> {
+/// another, as differences lose no digits and products would. Values where
+/// `there` is 0, of 0 and 1, add nothing.
+pub fn squares(
+    b: &mut Builder,
+    (x, there): (V, Option<V>),
+    from: V,
+    weights: V,
+    k: usize,
+) -> Result<V> {
     let x = b.permute(x, &[1, 0])?;
+    let there = match there {
+        Some(there) => Some(b.permute(there, &[1, 0])?),
+        None => None,
+    };
     let mut parts = Vec::with_capacity(k);
     for c in 0..k {
         let at = b.part(from, c, c + 1)?;
         let at = b.permute(at, &[1, 0])?;
-        let off = b.less(x, at)?;
+        let mut off = b.less(x, at)?;
+        if let Some(there) = there {
+            off = b.two(Opcode::MUL, off, there)?;
+        }
         let off = b.two(Opcode::MUL, off, off)?;
         let w = b.part(weights, c, c + 1)?;
         parts.push(b.product(w, off)?);

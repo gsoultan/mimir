@@ -148,6 +148,15 @@ impl KdTree {
         })
     }
 
+    /// The points, in the order that they were given.
+    pub fn rows(&self) -> Result<Matrix> {
+        let mut out = Matrix::try_zeros(self.index.len(), self.d)?;
+        for (k, &i) in self.index.iter().enumerate() {
+            out.row_mut(i as usize).copy_from_slice(self.point(k));
+        }
+        Ok(out)
+    }
+
     #[inline]
     fn point(&self, k: usize) -> &[f64] {
         &self.data[k * self.d..(k + 1) * self.d]

@@ -283,6 +283,37 @@ impl FittedGlobalForecaster {
         (self.error, self.naive)
     }
 
+    /// What [`booster`](Self::booster) reads for the step after `history`,
+    /// and the scale of its answer: for serving one step from the booster's
+    /// own file. `next` holds that step's inputs when the model reads
+    /// inputs.
+    ///
+    /// # Errors
+    ///
+    /// As [`forecast`](Self::forecast).
+    pub fn row(&self, history: &[f64], next: &[f64]) -> Result<(Vec<f64>, f64)> {
+        check_series(history)?;
+        let n = history.len();
+        if n < self.lags {
+            return Err(StatError::NotEnoughData {
+                needed: self.lags,
+                got: n,
+            });
+        }
+        if next.len() != self.inputs {
+            return Err(StatError::DimensionMismatch {
+                expected: self.inputs,
+                found: next.len(),
+            });
+        }
+        crate::ml::check_finite(next)?;
+        let k = scale(history);
+        let mut row = try_vec(features(self.lags, self.season, self.inputs), 0.0)?;
+        let lag = |l: usize| history[n - l] / k;
+        write_row(&mut row, lag, n, self.lags, self.season, Some(next));
+        Ok((row, k))
+    }
+
     /// The next `out.len()` values of a series whose values so far are
     /// `history` (at least `lags` of them), into `out`. `next` holds the
     /// inputs of the steps to come (a row each) when the model reads

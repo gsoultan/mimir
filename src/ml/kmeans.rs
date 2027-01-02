@@ -532,7 +532,7 @@ impl Describe for FittedKMeans {
         b.keep("Bias", &[1, k], (0..k).map(|_| 0.0));
         let x = b.less(x, mean)?;
         let x = b.two(mim::Opcode::MUL, x, by)?;
-        let y = saved::squares(b, x, center, prec, k)?;
+        let y = saved::squares(b, (x, None), center, prec, k)?;
         let half = b.number(-0.5, 2)?;
         let y = b.two(mim::Opcode::MUL, y, half)?;
         b.classes(y)
@@ -578,6 +578,17 @@ impl Restore for FittedKMeans {
 }
 
 impl FittedKMeans {
+    /// That of centres found in another way.
+    pub(super) fn of(centroids: Matrix, inertia: f64) -> Self {
+        Self {
+            centroids,
+            inertia,
+            iterations: 0,
+            converged: true,
+            scale: Vec::new(),
+        }
+    }
+
     #[inline]
     fn square(&self, row: &[f64], c: usize) -> f64 {
         let center = self.centroids.row(c);

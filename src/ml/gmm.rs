@@ -770,7 +770,7 @@ impl Describe for FittedGaussianMixture {
             };
             let prec = (0..k * d).map(|i| 1.0 / (sd(i) * sd(i)));
             let prec = b.floats("Prec", &[k, d], prec)?;
-            saved::squares(b, x, center, prec, k)?
+            saved::squares(b, (x, None), center, prec, k)?
         };
         let half = b.number(-0.5, 2)?;
         let y = b.two(Opcode::MUL, square, half)?;

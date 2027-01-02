@@ -160,6 +160,18 @@ impl Recorded {
     }
 
     fn graph<T: Float>(&self, tape: &Tape<T>) -> Result<Builder> {
+        Ok(self.scribed(tape, false)?.0)
+    }
+
+    /// The file of a step of training, in which batch normalizations learn:
+    /// each gives the mean and variance of a batch by channel, as outputs
+    /// after the network's own.
+    pub(crate) fn step_of<T: Float>(&self, tape: &Tape<T>) -> Result<(Vec<u8>, Vec<Norm>)> {
+        let (b, norms) = self.scribed(tape, true)?;
+        Ok((b.to_mim()?, norms))
+    }
+
+    fn scribed<T: Float>(&self, tape: &Tape<T>, learn: bool) -> Result<(Builder, Vec<Norm>)> {
         if T::DUAL {
             return Err(StatError::Unsupported("files of numbers with a tangent"));
         }
@@ -171,6 +183,7 @@ impl Recorded {
             taken: self.names.iter().map(|(n, _)| n.clone()).collect(),
         };
         let mut s = Scribe::new(tape);
+        s.learn = learn;
         for (name, v) in &self.inputs {
             tape.node(*v)?;
             let dims = s.dims(v.0)?;
@@ -203,7 +216,12 @@ impl Recorded {
             s.write(v.0, &mut out)?;
             out.b.output(name, s.of(v.0)?)?;
         }
-        Ok(out.b)
+        for (i, (_, stats)) in s.norms.iter().enumerate() {
+            for (of, v) in ["mean", "variance"].into_iter().zip(stats) {
+                out.b.output(&format!("batch.{i}.{of}"), *v)?;
+            }
+        }
+        Ok((out.b, s.norms.into_iter().map(|n| n.0).collect()))
     }
 
     /// The bytes of the file.
@@ -228,6 +246,18 @@ impl Recorded {
     pub fn save<T: Float>(&self, tape: &Tape<T>, path: impl AsRef<Path>) -> Result<()> {
         self.graph(tape)?.save(path)
     }
+}
+
+/// A batch normalization that learns, in the file of a step.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Norm {
+    /// Its scale, which tells it apart.
+    pub gamma: Var,
+    pub channels: usize,
+    /// The share of a batch in the running averages.
+    pub momentum: f64,
+    /// The values of a channel in a batch.
+    pub count: usize,
 }
 
 /// The file so far.
@@ -641,6 +671,10 @@ struct Scribe<'a, T: Float> {
     /// classes are.
     rows: Vec<(usize, V)>,
     names: Vec<(usize, &'a str)>,
+    /// Whether batch normalizations learn in the file, and those that do with
+    /// the means and variances of a batch.
+    learn: bool,
+    norms: Vec<(Norm, [V; 2])>,
 }
 
 /// Whether a graph can hold `op`.
@@ -668,7 +702,14 @@ impl<'a, T: Float> Scribe<'a, T> {
             at: vec![None; tape.nodes.len()],
             rows: Vec::new(),
             names: Vec::new(),
+            learn: false,
+            norms: Vec::new(),
         }
+    }
+
+    /// Whether the file can hold `op`.
+    fn holds(&self, op: &Op<T>) -> bool {
+        has_form(op) || self.learn && matches!(op, Op::BatchNorm { .. })
     }
 
     fn dims(&self, i: usize) -> Result<Vec<i64>> {
@@ -760,7 +801,7 @@ impl<'a, T: Float> Scribe<'a, T> {
                 continue;
             }
             let op = &self.tape.nodes[i].op;
-            if !has_form(op) {
+            if !self.holds(op) {
                 if moved[i] || matches!(op, Op::Gamma(_)) {
                     return Err(NO_FORM);
                 }
@@ -771,11 +812,58 @@ impl<'a, T: Float> Scribe<'a, T> {
         }
         for i in (0..=last).filter(|&i| need[i]) {
             if self.at[i].is_none() {
-                let v = self.node(i, out)?;
+                let v = match self.tape.nodes[i].op {
+                    Op::BatchNorm { train: true, .. } if self.learn => self.learned(i, out)?,
+                    _ => self.node(i, out)?,
+                };
                 self.at[i] = Some(out.same(v, &self.dims(i)?)?);
             }
         }
         Ok(())
+    }
+
+    /// Batch normalization `i` by the mean and variance of the batch itself.
+    fn learned(&mut self, i: usize, out: &mut Out) -> Result<V> {
+        let (t, dims) = (self.tape, self.dims(i)?);
+        let Op::BatchNorm {
+            x, gamma, beta, at, ..
+        } = t.nodes[i].op
+        else {
+            return Err(NO_FORM);
+        };
+        let c = t.shape(x).dims()[1];
+        let count = t.shape(x).numel() / c.max(1);
+        let mut wide = vec![1; dims.len()];
+        wide[1] = int(c)?;
+        let mean = |a: V, out: &mut Out| -> Result<V> {
+            let mut a = a;
+            for axis in (0..dims.len()).filter(|&d| d != 1) {
+                a = out.b.reduce(a, false, axis)?;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            out.scale(a, 1.0 / count as f64)
+        };
+        let x = self.of(x)?;
+        let mid = mean(x, out)?;
+        let x = out.b.less(x, mid)?;
+        let var = out.b.two(Opcode::MUL, x, x)?;
+        let var = mean(var, out)?;
+        let [eps, momentum] = [0, 1].map(|k| t.consts[at + 2 * c + k].to_f64());
+        let inv = out.shift(var, eps)?;
+        let inv = out.b.one(Opcode::SQRT, inv)?;
+        let inv = out.b.one(Opcode::RECIP, inv)?;
+        let x = out.b.two(Opcode::MUL, x, inv)?;
+        let g = out.same(self.of(gamma)?, &wide)?;
+        let x = out.b.two(Opcode::MUL, x, g)?;
+        let b = out.same(self.of(beta)?, &wide)?;
+        let norm = Norm {
+            gamma: Var(gamma),
+            channels: c,
+            momentum,
+            count,
+        };
+        self.norms.push((norm, [mid, var]));
+        out.b.two(Opcode::ADD, x, b)
     }
 
     /// The value of node `i` as it is.
@@ -797,7 +885,7 @@ impl<'a, T: Float> Scribe<'a, T> {
         let t = self.tape;
         let dims = self.dims(i)?;
         let op = &t.nodes[i].op;
-        if !has_form(op) {
+        if !self.holds(op) {
             return self.held(i, out);
         }
         match *op {

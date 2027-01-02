@@ -42,7 +42,7 @@ mod cox;
 mod forest;
 
 pub use cox::{CoxPh, FittedCoxPh};
-pub use forest::{FittedRandomSurvivalForest, RandomSurvivalForest};
+pub use forest::{FittedRandomSurvivalForest, RandomSurvivalForest, SurvivalNode, SurvivalTree};
 
 use crate::error::{Result, StatError};
 use crate::ml::try_vec;

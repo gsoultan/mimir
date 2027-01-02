@@ -81,6 +81,17 @@ impl Distance {
         }
     }
 
+    /// Its name in a file, and its power.
+    pub(super) fn named(self) -> (&'static str, f64) {
+        match self {
+            Distance::Euclidean => ("euclidean", 2.0),
+            Distance::Manhattan => ("manhattan", 1.0),
+            Distance::Chebyshev => ("chebyshev", 0.0),
+            Distance::Minkowski(p) => ("minkowski", p),
+            Distance::Cosine => ("cosine", 0.0),
+        }
+    }
+
     /// The reduced form of a distance: the inverse of [`finish`](Self::finish).
     #[inline]
     pub(crate) fn reduce(self, dist: f64) -> f64 {
@@ -836,6 +847,55 @@ fn euclidean(
     Ok((at, b.one(Opcode::SQRT, far)?, within))
 }
 
+/// How many rows [`near`] gives for the `k` nearest of `n`.
+pub(super) fn looked_at(distance: Distance, n: usize, k: usize) -> usize {
+    if distance == Distance::Euclidean {
+        n.min(k + SPARE)
+    } else {
+        k
+    }
+}
+
+/// Rows of `table`, which holds `rows`, near each row: which, how far, and 1
+/// for the `k` nearest and 0 for the others, if there are others.
+pub(super) fn near(
+    b: &mut Builder,
+    distance: Distance,
+    x: V,
+    table: V,
+    rows: &Matrix,
+    k: usize,
+) -> Result<(V, V, Option<V>)> {
+    let shape = rows.shape();
+    if distance == Distance::Euclidean {
+        let (at, far, within) = euclidean(b, x, table, shape, saved::middle(rows), k)?;
+        return Ok((at, far, Some(within)));
+    }
+    let far = if distance == Distance::Cosine {
+        cosines(b, x, table)?
+    } else {
+        sums(b, distance, x, table, shape)?
+    };
+    let (far, at) = b.least(far, k)?;
+    Ok((at, far, None))
+}
+
+/// The distance that a file names.
+pub(super) fn measure(t: &Tables<'_>) -> Result<Distance> {
+    Ok(match t.text("Metric") {
+        "euclidean" | "" => Distance::Euclidean,
+        "manhattan" => Distance::Manhattan,
+        "chebyshev" => Distance::Chebyshev,
+        "minkowski" => Distance::Minkowski(t.number("P").ok_or(DAMAGED)?),
+        "cosine" => Distance::Cosine,
+        _ => {
+            return Err(StatError::Unsupported(
+                "nearest neighbours by the angle between rows",
+            ))
+        }
+    })
+}
+
 /// The mean of the nearest rows' answers, `[rows, width]`.
 fn describe(
     b: &mut Builder,
@@ -844,15 +904,9 @@ fn describe(
     classes: usize,
     answers: impl Iterator<Item = f64>,
 ) -> Result<V> {
-    let shape @ (n, d) = search.x.shape();
+    let (n, d) = search.x.shape();
     let k = config.k;
-    let (metric, p) = match config.distance {
-        Distance::Euclidean => ("euclidean", 2.0),
-        Distance::Manhattan => ("manhattan", 1.0),
-        Distance::Chebyshev => ("chebyshev", 0.0),
-        Distance::Minkowski(p) => ("minkowski", p),
-        Distance::Cosine => ("cosine", 0.0),
-    };
+    let (metric, p) = config.distance.named();
     if matches!(metric, "chebyshev" | "minkowski") {
         b.own();
     }
@@ -865,18 +919,7 @@ fn describe(
     let table = b.floats("X", &[n, d], search.x.as_slice().iter().copied())?;
     let y = b.floats("Y", &[n, width], answers)?;
     let x = Scaling::describe(search.scaling.as_ref(), b, x, d)?;
-    let (at, far, share) = if config.distance == Distance::Euclidean {
-        let (at, far, within) = euclidean(b, x, table, shape, saved::middle(&search.x), k)?;
-        (at, far, Some(within))
-    } else if config.distance == Distance::Cosine {
-        let far = cosines(b, x, table)?;
-        let (far, at) = b.least(far, k)?;
-        (at, far, None)
-    } else {
-        let far = sums(b, config.distance, x, table, shape)?;
-        let (far, at) = b.least(far, k)?;
-        (at, far, None)
-    };
+    let (at, far, share) = near(b, config.distance, x, table, &search.x, k)?;
     let share = if weighted {
         // A row at no distance outweighs the others.
         let least = b.number(1e-30, 2)?;
@@ -900,11 +943,7 @@ fn describe(
             }
         }
     };
-    let m = saved::int(if config.distance == Distance::Euclidean {
-        n.min(k + SPARE)
-    } else {
-        k
-    })?;
+    let m = saved::int(looked_at(config.distance, n, k))?;
     let share = b.reshape(share, &[saved::ROWS, m, 1])?;
     let picked = b.take(y, at)?;
     let sum = b.two(Opcode::MUL, picked, share)?;
@@ -923,18 +962,7 @@ fn read(model: &Model) -> Result<(Config, Search, usize, Vec<f64>)> {
     if n == 0 || d == 0 || k == 0 || k > n {
         return Err(DAMAGED);
     }
-    let distance = match t.text("Metric") {
-        "euclidean" | "" => Distance::Euclidean,
-        "manhattan" => Distance::Manhattan,
-        "chebyshev" => Distance::Chebyshev,
-        "minkowski" => Distance::Minkowski(t.number("P").ok_or(DAMAGED)?),
-        "cosine" => Distance::Cosine,
-        _ => {
-            return Err(StatError::Unsupported(
-                "nearest neighbours by the angle between rows",
-            ))
-        }
-    };
+    let distance = measure(&t)?;
     let config = Config {
         k,
         distance,

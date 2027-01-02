@@ -36,7 +36,9 @@
 
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
+use crate::ml::saved::{self, Builder, Describe, Restore, Tables, DAMAGED};
 use crate::ml::{par, try_vec};
+use crate::model::Model;
 use crate::random::Rng;
 use crate::watch::Steps;
 
@@ -400,6 +402,47 @@ pub struct FittedAls {
     item_f: Matrix,
     mean: f64,
     ratings: bool,
+}
+
+/// A file has the tables of Go mimir's `recommend`. Its graph takes `input`,
+/// the numbers of users as floats, `[rows, 1]`, and its output is the score of
+/// every item for each, `[rows, items]`.
+impl Describe for FittedAls {
+    fn describe(&self, b: &mut Builder) -> Result<()> {
+        let ((users, k), items) = (self.user_f.shape(), self.item_f.rows());
+        b.shape(format!(
+            r#"{{"Users":{users},"Items":{items},"Factors":{k},"Ratings":{}}}"#,
+            self.ratings
+        ));
+        let x = b.input(1)?;
+        let user = b.floats("User", &[users, k], self.user_f.as_slice().iter().copied())?;
+        let item = b.floats("Item", &[items, k], self.item_f.as_slice().iter().copied())?;
+        let mean = b.floats("Mean", &[1, 1], [self.mean])?;
+        let at = b.reshape(x, &[saved::ROWS])?;
+        let at = b.cast(at, mim::DType::I32)?;
+        let u = b.take(user, at)?;
+        let y = b.product_turned(u, item)?;
+        let y = b.two(mim::Opcode::ADD, y, mean)?;
+        b.output("output", y)
+    }
+}
+
+/// Of Go mimir's files, a model with a mean is one of ratings.
+impl Restore for FittedAls {
+    fn restore(model: &Model) -> Result<Self> {
+        let t = Tables::of(model, "User")?;
+        let (users, items, k) = (t.size("Users")?, t.size("Items")?, t.size("Factors")?);
+        if users == 0 || items == 0 || k == 0 {
+            return Err(DAMAGED);
+        }
+        let mean = t.floats("Mean", 1)?.first().copied().ok_or(DAMAGED)?;
+        Ok(Self {
+            user_f: t.matrix("User", users, k)?,
+            item_f: t.matrix("Item", items, k)?,
+            mean,
+            ratings: t.number("Ratings").map_or(mean != 0.0, |v| v != 0.0),
+        })
+    }
 }
 
 impl FittedAls {

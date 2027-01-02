@@ -21,10 +21,10 @@ use crate::map::Map;
 use crate::model::{Feed, Model, Recorded};
 use crate::nn::optim::{Kept, Optimizer, RATES};
 use crate::nn::{
-    DecoderBlock, FeedForward, GatedMlp, Linear, Mlp, MultiheadAttention, SelfAttention,
-    TransformerBlock,
+    DecoderBlock, FeedForward, GatedMlp, LayerState, Linear, Mlp, Module, MultiheadAttention,
+    SelfAttention, TransformerBlock,
 };
-use crate::tensor::{Tape, Var};
+use crate::tensor::{Norm, Tape, Var};
 use std::collections::HashMap;
 
 fn bad<T>(what: &'static str) -> Result<T> {
@@ -170,7 +170,19 @@ struct Plan {
     shapes: Vec<Dims>,
     /// Of every input of whole numbers, how many there are to choose from.
     most: Vec<Option<usize>>,
+    /// The batch normalizations that learn, in the order of the last outputs,
+    /// each with the number of its averages.
+    norms: Vec<(usize, Norm)>,
     made: Option<Made>,
+}
+
+/// What the steps do to the running averages of a batch normalization: they
+/// become `keep` times what they were, and `add`.
+struct Averages {
+    gamma: Var,
+    keep: f64,
+    /// The means, then the variances.
+    add: Vec<f64>,
 }
 
 /// A step that ran, and runs again with other numbers.
@@ -179,6 +191,8 @@ struct Made {
     rates: [Lazy; RATES],
     loss: Lazy,
     norm: Option<Lazy>,
+    /// The mean and variance of the batch by batch normalization.
+    stats: Vec<[Lazy; 2]>,
     step: MeshStep,
 }
 
@@ -191,8 +205,9 @@ struct Made {
 /// its loss, and name the inputs. The steps are those that the tape and the
 /// optimizer would take, on batches of that shape; [`also`](Self::also) adds
 /// another shape. Masks of dropout would be those of that one run, so turn
-/// dropout off; batch normalization while it learns is refused, as
-/// [`Recorded`] tells. What one network gains from more cores it has on a
+/// dropout off. Batch normalization goes by the mean and variance of the whole
+/// batch, over all devices, and [`give_back_states`](Self::give_back_states)
+/// brings its running averages up to date. What one network gains from more cores it has on a
 /// tape already, so this is for several GPUs ([`Mesh::on`]), and for networks
 /// that one device has no room for.
 ///
@@ -232,6 +247,9 @@ pub struct Sharded {
     opt: Optimizer<f32>,
     params: Vec<Param>,
     plans: Vec<Plan>,
+    averages: Vec<Averages>,
+    /// The mean or variance of a batch.
+    stat: Vec<f32>,
     /// Whether no step was taken yet.
     first: bool,
 }
@@ -267,6 +285,8 @@ impl Sharded {
             opt: opt.clone(),
             params: Vec::new(),
             plans: Vec::new(),
+            averages: Vec::new(),
+            stat: Vec::new(),
             first: true,
         };
         for p in tape.params().filter(|&p| tape.is_trainable(p)) {
@@ -301,7 +321,7 @@ impl Sharded {
     /// As [`new`](Self::new).
     pub fn also(&mut self, tape: &Tape<f32>, net: &Recorded) -> Result<()> {
         let names: Vec<_> = self.params.iter().map(|p| (&p.name, p.of)).collect();
-        let bytes = net.renamed(&names).to_mim(tape)?;
+        let (bytes, norms) = net.renamed(&names).step_of(tape)?;
         let model = Model::from_map(Map::from_bytes(&bytes)?)?;
         let shapes = model.inputs().iter().map(|i| {
             let size = |d: &crate::model::Dim| match d {
@@ -315,7 +335,21 @@ impl Sharded {
             let of = choices.iter().find(|c| c.0 == i.name);
             of.map(|c| c.1)
         });
+        let norms = norms.into_iter().map(|n| {
+            let known = self.averages.iter().position(|a| a.gamma == n.gamma);
+            let i = known.unwrap_or_else(|| {
+                self.averages.push(Averages {
+                    gamma: n.gamma,
+                    keep: 1.0,
+                    add: vec![0.0; 2 * n.channels],
+                });
+                self.averages.len() - 1
+            });
+            self.stat.resize(self.stat.len().max(n.channels), 0.0);
+            (i, n)
+        });
         self.plans.push(Plan {
+            norms: norms.collect(),
             shapes: shapes.collect::<Result<_>>()?,
             most: most.collect(),
             model,
@@ -399,6 +433,7 @@ impl Sharded {
                 &self.opt,
                 &self.params,
                 &self.plans[i].model,
+                self.plans[i].norms.len(),
                 inputs,
                 rates,
             ) {
@@ -420,6 +455,21 @@ impl Sharded {
             }
         }
         self.mesh.read_into(made.loss, &mut out)?;
+        for (stats, (i, n)) in made.stats.iter().zip(&self.plans[i].norms) {
+            let all = &mut self.averages[*i];
+            all.keep *= 1.0 - n.momentum;
+            // The variance of a batch is biased, that of the averages not.
+            #[allow(clippy::cast_precision_loss)]
+            let unbias = n.count as f64 / (n.count - 1) as f64;
+            let parts = all.add.chunks_mut(n.channels.max(1));
+            for ((&t, k), add) in stats.iter().zip([1.0, unbias]).zip(parts) {
+                let stat = &mut self.stat[..n.channels];
+                self.mesh.read_into(t, stat)?;
+                for (a, &v) in add.iter_mut().zip(stat.iter()) {
+                    *a = (1.0 - n.momentum) * *a + n.momentum * k * f64::from(v);
+                }
+            }
+        }
         Ok(f64::from(out[0]))
     }
 
@@ -447,6 +497,23 @@ impl Sharded {
         Ok(())
     }
 
+    /// Brings the running averages of the batch normalizations of `net`, the
+    /// network whose run was recorded, to where the steps since the last call
+    /// take them.
+    pub fn give_back_states(&mut self, net: &mut (impl Module<f32> + ?Sized)) {
+        net.states(&mut |s| {
+            let LayerState::BatchNorm(b) = s else { return };
+            let Some(all) = self.averages.iter_mut().find(|a| a.gamma == b.gamma) else {
+                return;
+            };
+            let (mean, var) = b.running_mut();
+            let keep = std::mem::replace(&mut all.keep, 1.0);
+            for (r, a) in mean.iter_mut().chain(var).zip(&mut all.add) {
+                *r = keep * *r + std::mem::take(a);
+            }
+        });
+    }
+
     /// Sets the learning rate of the next steps.
     pub fn set_lr(&mut self, lr: f64) {
         self.opt.set_lr(lr);
@@ -465,6 +532,7 @@ fn lay(
     opt: &Optimizer<f32>,
     params: &[Param],
     model: &Model,
+    norms: usize,
     inputs: &[Feed<'_>],
     rates: &[f32; RATES],
 ) -> Result<Made> {
@@ -529,12 +597,25 @@ fn lay(
             }
         }
     }
-    let targets: Vec<Lazy> = std::iter::once(loss).chain(norm).collect();
+    let mut stats = Vec::with_capacity(norms);
+    let moved = outs[outs.len().saturating_sub(2 * norms)..].as_chunks::<2>();
+    for two in moved.0 {
+        let mut flat = *two;
+        for t in &mut flat {
+            let g = mesh.graph();
+            let n = g.shape(*t)?.numel();
+            *t = g.reshape(*t, &[n])?;
+        }
+        stats.push(flat);
+    }
+    let targets = std::iter::once(loss).chain(norm);
+    let targets: Vec<Lazy> = targets.chain(stats.iter().copied().flatten()).collect();
     Ok(Made {
         step: mesh.record(&targets)?,
         ins,
         rates: k,
         loss,
         norm,
+        stats,
     })
 }

@@ -43,6 +43,7 @@ pub use offline::{fitted_q, record, Episode, Estimate, Log, OfflineConfig, Q};
 pub use ppo::{train_ppo, Ppo, PpoConfig};
 
 use crate::error::{Result, StatError};
+use crate::ml::saved::{self, Builder, Tables, DAMAGED, V};
 use crate::nn::{Activation, Linear, Module};
 use crate::random::Rng;
 use crate::tensor::{Tape, Var};
@@ -167,6 +168,69 @@ impl Mlp {
             .iter()
             .flat_map(<Linear as Module<f32>>::params)
             .collect()
+    }
+
+    /// The inputs and then the outputs of each layer.
+    fn widths(&self) -> Vec<usize> {
+        let first = self.layers.first().map(Linear::inputs);
+        let rest = self.layers.iter().map(Linear::outputs);
+        first.into_iter().chain(rest).collect()
+    }
+
+    /// Writes the tables, their names after `name`, and what computes the
+    /// network's answer to `x`, `[rows, inputs]`.
+    fn describe(&self, tape: &Tape<f32>, b: &mut Builder, name: &str, mut x: V) -> Result<V> {
+        for (l, layer) in self.layers.iter().enumerate() {
+            let (i, o) = (layer.inputs(), layer.outputs());
+            let of =
+                |v: Var| Ok::<_, StatError>(tape.value(v)?.data().iter().map(|v| f64::from(*v)));
+            let w = b.floats(&format!("{name}.{l}.Weight"), &[i, o], of(layer.weight)?)?;
+            x = b.product(x, w)?;
+            let bias = layer.bias.ok_or(DAMAGED)?;
+            let bias = b.floats(&format!("{name}.{l}.Bias"), &[1, o], of(bias)?)?;
+            x = b.two(mim::Opcode::ADD, x, bias)?;
+            if l + 1 == self.layers.len() {
+                break;
+            }
+            x = if self.act == Activation::Tanh {
+                b.call("tanh", &[x], &[saved::ROWS, saved::int(o)?], Vec::new())?
+            } else {
+                let none = b.number(0.0, 2)?;
+                b.two(mim::Opcode::MAX, x, none)?
+            };
+        }
+        Ok(x)
+    }
+
+    /// The network of these tables.
+    fn restore(
+        tape: &mut Tape<f32>,
+        t: &Tables<'_>,
+        name: &str,
+        widths: &[usize],
+        act: Activation,
+    ) -> Result<Self> {
+        let [inp, hidden @ .., out] = widths else {
+            return Err(DAMAGED);
+        };
+        if widths.contains(&0) {
+            return Err(DAMAGED);
+        }
+        // Whether the tables are as large is found before there is room made.
+        let mut tables = Vec::new();
+        for (l, w) in widths.windows(2).enumerate() {
+            let len = w.iter().try_fold(1usize, |a, &b| a.checked_mul(b));
+            tables.push(t.floats(&format!("{name}.{l}.Weight"), len.ok_or(DAMAGED)?)?);
+            let wide = w.last().copied().unwrap_or(0);
+            tables.push(t.floats(&format!("{name}.{l}.Bias"), wide)?);
+        }
+        let net = Self::new(tape, *inp, *out, hidden, act, &mut Rng::seed_from_u64(0))?;
+        for (p, from) in net.params().into_iter().zip(&tables) {
+            for (v, f) in tape.param_mut(p)?.0.iter_mut().zip(from) {
+                *v = *f as f32;
+            }
+        }
+        Ok(net)
     }
 
     /// Runs the network on `n` rows of `obs` and copies the outputs to
