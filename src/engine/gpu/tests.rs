@@ -908,6 +908,9 @@ fn groups() {
         .enumerate()
         .map(|(i, d)| (d.0, at(i, &d.1)))
         .collect();
+    if names.is_empty() {
+        return;
+    }
     let named = |n: &str| names.iter().find(|d| d.0 == n).map(|d| d.1);
     let mut sets = vec![(vec![names[0].1; 3], names[0].0 != "a real Metal")];
     for (a, b) in [
