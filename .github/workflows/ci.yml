@@ -5,300 +5,37 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, simd ${{ matrix.simd }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
-        simd: ['off', 'on']
-    runs-on: ${{ matrix.os }}
-    env:
-      GOEXPERIMENT: ${{ matrix.simd == 'on' && 'simd' || '' }}
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: go vet ./...
-      - name: go test -race
-        if: runner.os != 'Windows'
-        run: go test -race -timeout 20m ./...
-      - name: go test
-        if: runner.os == 'Windows'
-        run: go test ./...
-      - name: go test (MIMIR_EAGER=1)
-        run: go test ./...
-        env:
-          MIMIR_EAGER: '1'
-
-  rust:
-    name: Rust crate (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: rust
-    env:
-      RUSTFLAGS: -D warnings
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - name: Only approved crates (ferrostat, looma and mim)
+        run: |
+          deps=$(cargo tree -e all --prefix none --edges normal,build,dev | sort -u | grep -v -E '^(ferrostat|looma|mim) ' || true)
+          if [ -n "$deps" ]; then echo "Unapproved crates found:"; echo "$deps"; exit 1; fi
       - run: cargo fmt --check
       - run: cargo clippy --all-targets
+      # A browser runs the models too.
+      - run: cargo check --target wasm32-unknown-unknown
       - run: cargo test
+      - run: cargo test --bench '*'
       - run: cargo doc --no-deps
-
-  gpu-kernels:
-    name: GPU kernels on the CPU
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: emulate the Metal, CUDA and HIP kernels
-        run: go test -count=1 -timeout=100m -run Kernels ./backend/...
         env:
-          MIMIR_EMULATE: '1'
-      - name: compile the CUDA kernels with NVRTC
-        run: |
-          pip install nvidia-cuda-nvrtc-cu12
-          export LD_LIBRARY_PATH=$(python -c "import site, os; print(os.path.join(site.getsitepackages()[0], 'nvidia', 'cuda_nvrtc', 'lib'))")
-          go test -count=1 -v -run NVRTC ./backend/cuda
-      - name: compile the HIP kernels with hiprtc
-        # The ROCm 5.4 runtime, with hiprtc inside, comes in this wheel.
-        run: |
-          pip download --no-deps --only-binary=:all: --python-version 3.11 --platform manylinux_2_17_x86_64 -d "$RUNNER_TEMP/whl" pytorch-triton-rocm==2.1.0
-          unzip -q "$RUNNER_TEMP"/whl/*.whl 'triton/third_party/rocm/lib/*' -d "$RUNNER_TEMP/rocm"
-          lib=$RUNNER_TEMP/rocm/triton/third_party/rocm/lib
-          MIMIR_HIPRTC=$lib/libamdhip64.so LD_LIBRARY_PATH=$lib go test -count=1 -timeout=30m -v -run HIPRTC ./backend/rocm
+          RUSTDOCFLAGS: -D warnings
 
-  # Modal bills each run, so it takes a change to the CUDA backend, to what it
-  # is built on, or to the scripts that test it.
-  cuda:
-    name: GPU (CUDA on a Modal T4)
-    runs-on: ubuntu-latest
-    # Secrets are not available to pull requests from forks.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    env:
-      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - name: look for changes to the GPU code
-        id: changes
-        env:
-          # A pull request is checked out merged into its base.
-          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
-        run: |
-          run=false
-          if ! files=$(git diff --name-only "$BASE" HEAD); then
-            echo "::warning::could not tell what changed, so the CUDA tests did not run"
-          elif grep -E '^(backend/([^/]+\.go|cuda/.*|internal/.*)|ci/cuda/.*)$' <<<"$files"; then
-            run=true
-          else
-            echo "no GPU code changed, so the CUDA tests do not run"
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@v6
-        if: steps.changes.outputs.run == 'true'
-        with:
-          python-version: '3.12'
-      - name: tests and benchmarks on the GPU
-        if: steps.changes.outputs.run == 'true'
-        run: |
-          if [ -z "$MODAL_TOKEN_ID" ]; then
-            echo "::warning::no MODAL_TOKEN_ID and MODAL_TOKEN_SECRET secrets, so the CUDA tests did not run"
-            exit 0
-          fi
-          pip install modal
-          set -o pipefail
-          modal run ci/cuda/modal_test.py 2>&1 | tee "$RUNNER_TEMP/cuda.txt"
-          { echo '### CUDA tests and benchmarks'; echo '```'; cat "$RUNNER_TEMP/cuda.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
-  gpu:
-    name: GPU (Metal on Apple silicon)
+  # The GPU of a Mac runs every kernel against the CPU.
+  metal:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: devices
-        run: go run ./tools/devices
-      - name: kernels on the GPU
-        run: go test -count=1 -v -run Kernels ./backend/metal
-      - name: every test on the GPU
-        run: |
-          if go run ./tools/devices | grep -q metal; then
-            MIMIR_DEVICE=gpu go test -count=1 ./...
-          else
-            echo "::warning::this runner has no Metal device"
-          fi
-      - name: benchmarks on the GPU
-        run: |
-          if go run ./tools/devices | grep -q metal; then
-            {
-              go run ./tools/devices
-              go test -run '^$' -bench MatMul ./backend/metal
-              for dev in cpu gpu; do
-                echo "MIMIR_DEVICE=$dev"
-                MIMIR_DEVICE=$dev go test -run '^$' -bench TrainStep -benchtime 3s ./train
-              done
-            } | tee "$RUNNER_TEMP/bench.txt"
-            { echo '### GPU benchmarks'; echo '```'; cat "$RUNNER_TEMP/bench.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: gofmt
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
-      - run: go vet ./...
-      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
-
-  fuzz:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: go test -run='^$' -fuzz=FuzzOps -fuzztime=60s ./tensor
-      - run: go test -run='^$' -fuzz=FuzzOpen -fuzztime=60s -fuzzminimizetime=0 ./io/parquet
-      - run: go test -run='^$' -fuzz=FuzzOp -fuzztime=60s ./io/mim
-
-  scale:
-    name: a billion rows in flat memory
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: MIMIR_SCALE_ROWS=1000000000 go test -run=FlatMemory -timeout=85m -v ./train
-
-  golden-parity:
-    name: golden parity with PyTorch
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - run: |
-          pip install numpy
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: python tools/golden/gen.py --oracle torch --out "$RUNNER_TEMP/golden"
-      - run: go test -count=1 -run TestGolden -v ./...
-        env:
-          MIMIR_GOLDEN_DIR: ${{ runner.temp }}/golden
-
-  llm-parity:
-    name: language model parity (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      # The tiny models against the float64 oracle, and the same logits to
-      # the bit on every run, with and without SIMD.
-      - name: on the CPU
-        run: |
-          for simd in '' simd; do
-            GOEXPERIMENT=$simd go test -count=1 -v -run 'MatchesOracle|QuantizedNearOracle|Repeatable|MatchesGraph' ./llm | tee -a "$RUNNER_TEMP/parity.txt"
-          done
-      - name: on the GPU
-        if: runner.os == 'macOS'
-        run: |
-          if go run ./tools/devices | grep -q metal; then
-            MIMIR_DEVICE=gpu go test -count=1 -v -run 'MatchesOracle|QuantizedNearOracle|Repeatable' ./llm | tee -a "$RUNNER_TEMP/parity.txt"
-          else
-            echo "::warning::this runner has no Metal device"
-          fi
-      - name: summary
-        if: always()
-        run: |
-          { echo '### Language model parity'; echo '```'; grep -E 'off by|^(ok|FAIL|---)' "$RUNNER_TEMP/parity.txt" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
-  vuln:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: govulncheck
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          "$(go env GOPATH)/bin/govulncheck" ./...
-
-  bench:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: go install golang.org/x/perf/cmd/benchstat@latest
-      - name: benchmark the base branch and the pull request in turn
-        run: |
-          git worktree add --quiet "$RUNNER_TEMP/base" ${{ github.event.pull_request.base.sha }}
-          ci/benchpair.sh "$RUNNER_TEMP/base" "$PWD" 6 "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt"
-      - name: compare
-        run: |
-          {
-            echo '### Benchmarks (base vs pull request)'
-            echo '```'
-            benchstat "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt" || benchstat "$RUNNER_TEMP/head.txt"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: fail on a slowdown
-        run: ci/benchgate.sh "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt"
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --lib -- engine::gpu cnn::forged mlp::forged --nocapture

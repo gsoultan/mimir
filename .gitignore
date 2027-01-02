@@ -1,15 +1,7 @@
-# Test and benchmark output
-*.test
-*.out
-*.prof
-bench-*.txt
-
-# Python caches from tools/golden
+/target
+Cargo.lock
 __pycache__/
 .venv/
 
-# Code graph, rebuilt by .claude/hooks/session-start.sh
+# The code graph of Claude Code sessions; its SessionStart hook builds it.
 graphify-out/
-
-# GoReleaser output
-/dist/

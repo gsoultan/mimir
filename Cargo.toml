@@ -1,0 +1,91 @@
+[package]
+name = "ferrostat"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+description = "Statistics and machine learning for Rust, written from scratch: fast, allocation-free, multi-core."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/gsoultan/ferrostat"
+readme = "README.md"
+keywords = ["statistics", "math", "linear-algebra", "probability", "machine-learning"]
+categories = ["mathematics", "science", "algorithms"]
+
+[dependencies]
+# The only dependencies, both approved by the maintainer.
+# A zero-allocation data-parallel runtime (pure std, no dependencies of its
+# own).
+looma = "0.4"
+# The reader and writer of `.mim` model files (no dependencies either). It
+# is not on crates.io, so a commit is pinned.
+mim = { git = "https://github.com/gsoultan/mimir-model", rev = "cd6ce982bf247a7908655b3f866304393728c862" }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# Arbitrary-precision floating point (`ferrostat::bigfloat`). Pure Rust,
+# no dependencies, off by default.
+bigfloat = []
+
+[lints.rust]
+# Unsafe is denied (see src/lib.rs); only the SIMD kernel modules and the
+# allocation-counting test harness opt in.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+# No panics in library code: fallible paths return `Result`/`Option`.
+# (Tests may still unwrap; see clippy.toml.)
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+unreachable = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Lossy or overflowing casts must be deliberate.
+cast_possible_wrap = "warn"
+# Small hot functions should be visible across crates.
+missing_inline_in_public_items = "allow"
+# `!(x > 0.0)` is used on purpose: unlike `x <= 0.0`, it also rejects NaN.
+neg_cmp_op_on_partial_ord = "allow"
+# Index loops mirror the textbook algorithms and are clearer for linear algebra.
+needless_range_loop = "allow"
+
+[dev-dependencies]
+# None. Benchmarks use the std-only harness in benches/harness.
+
+[[bench]]
+name = "descriptive"
+harness = false
+
+[[bench]]
+name = "core"
+harness = false
+
+[[bench]]
+name = "hypothesis"
+harness = false
+
+[[bench]]
+name = "resampling"
+harness = false
+
+[[example]]
+name = "gen_reference"
+required-features = ["bigfloat"]
+
+[[example]]
+name = "ulp_report"
+required-features = ["bigfloat"]
+
+[[bench]]
+name = "ml"
+harness = false
+
+[[bench]]
+name = "mesh"
+harness = false
+
+# Tests check overflow as in a debug build, but train too much for one.
+[profile.test]
+opt-level = 2
