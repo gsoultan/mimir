@@ -17,7 +17,7 @@
 use super::{check, concordance_index, event_times, order_by_time};
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
-use crate::ml::{check_len, check_out, check_predict, check_train, par, try_vec, Predict};
+use crate::ml::{check_len, check_out, check_tree_predict, check_tree_rows, par, try_vec, Predict};
 use crate::random::Rng;
 use crate::watch::Steps;
 
@@ -82,7 +82,7 @@ impl RandomSurvivalForest {
         self
     }
 
-    /// Grows the forest on rows `x`, times `time` and events `event`.
+    /// Grows the forest on rows `x`, whose missing values are NaN, times `time` and events `event`.
     pub fn fit(
         &self,
         x: &Matrix,
@@ -95,7 +95,10 @@ impl RandomSurvivalForest {
                 "n_trees, min_leaf and n_splits must be >= 1",
             ));
         }
-        check_train(x)?;
+        if x.rows() == 0 || x.cols() == 0 {
+            return Err(StatError::EmptyInput);
+        }
+        check_tree_rows(x.as_slice())?;
         check(time, event)?;
         check_len(x.rows(), time.len())?;
         let (n, d) = x.shape();
@@ -187,12 +190,27 @@ fn bag(rng: &mut Rng, counts: &mut [u32]) -> Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SNode {
     feature: u32,
+    /// Whether a missing value goes left.
+    missing_left: bool,
     threshold: f64,
     left: u32,
     right: u32,
 }
 
 const LEAF: u32 = u32::MAX;
+
+const NO_NODE: SNode = SNode {
+    feature: LEAF,
+    missing_left: false,
+    threshold: 0.0,
+    left: 0,
+    right: 0,
+};
+
+#[inline]
+fn goes_left(v: f64, threshold: f64, missing_left: bool) -> bool {
+    v <= threshold || (missing_left && v.is_nan())
+}
 
 /// One survival tree: nodes, and per leaf its Nelson–Aalen increments
 /// `haz` at event-time indexes `at` (`start[l]..start[l + 1]`) and its
@@ -215,7 +233,7 @@ impl STree {
             if nd.feature == LEAF {
                 return nd.left as usize;
             }
-            i = if row[nd.feature as usize] <= nd.threshold {
+            i = if goes_left(row[nd.feature as usize], nd.threshold, nd.missing_left) {
                 nd.left as usize
             } else {
                 nd.right as usize
@@ -244,6 +262,7 @@ impl Ctx<'_> {
             vals: try_vec(rows.len(), 0.0)?,
             event: try_vec(rows.len(), false)?,
             groups: Vec::with_capacity(rows.len() + 1),
+            there: Vec::with_capacity(rows.len()),
         };
         let mut tree = STree {
             nodes: Vec::new(),
@@ -254,48 +273,34 @@ impl Ctx<'_> {
         };
         // (node, range, depth); children are pushed after their parent is
         // written, so node indexes are fixed by the stream alone.
-        tree.nodes.push(SNode {
-            feature: LEAF,
-            threshold: 0.0,
-            left: 0,
-            right: 0,
-        });
+        tree.nodes.push(NO_NODE);
         let mut stack = vec![(0usize, 0usize, rows.len(), 0usize)];
         while let Some((node, lo, hi, depth)) = stack.pop() {
             let part = &rows[lo..hi];
             match self.best(part, depth, &mut features, &mut rng, &mut buf)? {
-                Some((f, thr)) => {
+                Some((f, thr, missing_left)) => {
+                    let left = |i: u32| goes_left(self.x[(i as usize, f)], thr, missing_left);
                     // Stable partition keeps both sides in time order.
                     let mut l = 0;
                     for &i in part {
-                        if self.x[(i as usize, f)] <= thr {
+                        if left(i) {
                             scratch[lo + l] = i;
                             l += 1;
                         }
                     }
                     let mut rr = 0;
                     for &i in part {
-                        if self.x[(i as usize, f)] > thr {
+                        if !left(i) {
                             scratch[lo + l + rr] = i;
                             rr += 1;
                         }
                     }
                     rows[lo..hi].copy_from_slice(&scratch[lo..hi]);
                     let left = tree.nodes.len();
-                    tree.nodes.push(SNode {
-                        feature: LEAF,
-                        threshold: 0.0,
-                        left: 0,
-                        right: 0,
-                    });
-                    tree.nodes.push(SNode {
-                        feature: LEAF,
-                        threshold: 0.0,
-                        left: 0,
-                        right: 0,
-                    });
+                    tree.nodes.extend([NO_NODE; 2]);
                     tree.nodes[node] = SNode {
                         feature: f as u32,
+                        missing_left,
                         threshold: thr,
                         left: left as u32,
                         right: (left + 1) as u32,
@@ -321,7 +326,7 @@ impl Ctx<'_> {
         features: &mut [u32],
         rng: &mut Rng,
         buf: &mut NodeBuf,
-    ) -> Result<Option<(usize, f64)>> {
+    ) -> Result<Option<(usize, f64, bool)>> {
         let cfg = &self.cfg;
         let m = rows.len();
         if m < 2 * cfg.min_leaf
@@ -351,22 +356,34 @@ impl Ctx<'_> {
             let f = features[s] as usize;
             let vals = &mut buf.vals[..m];
             let mut hi = f64::NEG_INFINITY;
-            for (v, &i) in vals.iter_mut().zip(rows) {
+            buf.there.clear();
+            for (k, (v, &i)) in vals.iter_mut().zip(rows).enumerate() {
                 *v = self.x[(i as usize, f)];
                 hi = hi.max(*v);
+                if !v.is_nan() {
+                    buf.there.push(k as u32);
+                }
             }
+            let there = buf.there.len();
+            if there < 2 {
+                continue;
+            }
+            let sides: &[bool] = if there < m { &[false, true] } else { &[false] };
             for _ in 0..cfg.n_splits {
-                let thr = vals[rng.below(m as u64)? as usize];
+                let thr = vals[buf.there[rng.below(there as u64)? as usize] as usize];
                 if thr == hi {
                     continue;
                 }
-                let (stat, n_left) = log_rank(vals, &buf.event[..m], &buf.groups, thr);
-                if n_left < cfg.min_leaf || m - n_left < cfg.min_leaf {
-                    continue;
-                }
-                if stat > best_stat {
-                    best_stat = stat;
-                    best = Some((f, thr));
+                // Which side missing values go to, if there are any.
+                for &side in sides {
+                    let (stat, n_left) = log_rank(vals, &buf.event[..m], &buf.groups, thr, side);
+                    if n_left < cfg.min_leaf || m - n_left < cfg.min_leaf {
+                        continue;
+                    }
+                    if stat > best_stat {
+                        best_stat = stat;
+                        best = Some((f, thr, side));
+                    }
                 }
             }
         }
@@ -412,19 +429,27 @@ struct NodeBuf {
     vals: Vec<f64>,
     event: Vec<bool>,
     groups: Vec<u32>,
+    /// Which of the node's rows have a value.
+    there: Vec<u32>,
 }
 
 /// The log-rank statistic of a node's rows (in time order, tied-time
-/// groups starting at `groups`) split at `vals <= thr`, and the rows on
-/// the left.
-fn log_rank(vals: &[f64], event: &[bool], groups: &[u32], thr: f64) -> (f64, usize) {
+/// groups starting at `groups`) split at `vals <= thr`, with missing values
+/// on the left if `missing_left`, and the rows on the left.
+fn log_rank(
+    vals: &[f64],
+    event: &[bool],
+    groups: &[u32],
+    thr: f64,
+    missing_left: bool,
+) -> (f64, usize) {
     let (mut y, mut yl) = (0usize, 0usize);
     let (mut num, mut var) = (0.0f64, 0.0f64);
     for g in groups.windows(2).rev() {
         let (a, b) = (g[0] as usize, g[1] as usize);
         let (mut dd, mut dl) = (0usize, 0usize);
         for (&v, &e) in vals[a..b].iter().zip(&event[a..b]) {
-            let left = usize::from(v <= thr);
+            let left = usize::from(goes_left(v, thr, missing_left));
             yl += left;
             dd += usize::from(e);
             dl += left & usize::from(e);
@@ -442,6 +467,69 @@ fn log_rank(vals: &[f64], event: &[bool], groups: &[u32], thr: f64) -> (f64, usi
         return (0.0, yl);
     }
     (num.abs() / var.sqrt(), yl)
+}
+
+/// A tree of a [`FittedRandomSurvivalForest`], to look at: see
+/// [`FittedRandomSurvivalForest::trees`]. Node 0 is the root.
+#[derive(Debug, Clone, Copy)]
+pub struct SurvivalTree<'a>(&'a STree);
+
+/// A node of a [`SurvivalTree`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SurvivalNode<'a> {
+    /// Rows whose `feature` is at most `threshold` go to node `left`, and the
+    /// others to node `right`.
+    Split {
+        /// The column asked about.
+        feature: usize,
+        /// The most that goes left.
+        threshold: f64,
+        /// Whether a missing value, NaN, goes left.
+        missing_left: bool,
+        /// The node that follows on the left.
+        left: usize,
+        /// The node that follows on the right.
+        right: usize,
+    },
+    /// What the rows that end here die by: at the event time of number
+    /// `at[i]` of [`FittedRandomSurvivalForest::event_times`], the cumulative
+    /// hazard goes up by `hazard[i]`.
+    Leaf {
+        /// Which event times.
+        at: &'a [u32],
+        /// By how much.
+        hazard: &'a [f64],
+        /// The cumulative hazard summed over every event time: the risk.
+        mortality: f64,
+    },
+}
+
+impl<'a> SurvivalTree<'a> {
+    /// The number of nodes.
+    pub fn n_nodes(self) -> usize {
+        self.0.nodes.len()
+    }
+
+    /// Node `i`, if there is one.
+    pub fn node(self, i: usize) -> Option<SurvivalNode<'a>> {
+        let (tree, n) = (self.0, self.0.nodes.get(i)?);
+        if n.feature != LEAF {
+            return Some(SurvivalNode::Split {
+                feature: n.feature as usize,
+                threshold: n.threshold,
+                missing_left: n.missing_left,
+                left: n.left as usize,
+                right: n.right as usize,
+            });
+        }
+        let l = n.left as usize;
+        let of = *tree.start.get(l)? as usize..*tree.start.get(l + 1)? as usize;
+        Some(SurvivalNode::Leaf {
+            at: tree.at.get(of.clone())?,
+            hazard: tree.haz.get(of)?,
+            mortality: *tree.mortality.get(l)?,
+        })
+    }
 }
 
 /// A fitted [`RandomSurvivalForest`].
@@ -470,6 +558,11 @@ impl FittedRandomSurvivalForest {
         self.trees.len()
     }
 
+    /// The trees, to look at.
+    pub fn trees(&self) -> impl ExactSizeIterator<Item = SurvivalTree<'_>> + '_ {
+        self.trees.iter().map(SurvivalTree)
+    }
+
     #[inline]
     fn mortality(&self, row: &[f64]) -> f64 {
         let s: f64 = self.trees.iter().map(|t| t.mortality[t.leaf(row)]).sum();
@@ -479,7 +572,7 @@ impl FittedRandomSurvivalForest {
     /// The ensemble cumulative hazard of each row at each event time into
     /// `out` (`rows × event_times`).
     pub fn cumulative_hazard_into(&self, x: &Matrix, out: &mut Matrix) -> Result<()> {
-        check_predict(x, self.n_features)?;
+        check_tree_predict(x, self.n_features)?;
         check_out(out, x.rows(), self.times.len())?;
         let k = self.times.len();
         let scale = 1.0 / self.trees.len() as f64;
@@ -556,7 +649,7 @@ impl Predict for FittedRandomSurvivalForest {
 
     /// The mortality of each row: higher means an earlier event.
     fn predict_into(&self, x: &Matrix, out: &mut [f64]) -> Result<()> {
-        check_predict(x, self.n_features)?;
+        check_tree_predict(x, self.n_features)?;
         check_len(x.rows(), out.len())?;
         par::rows(out, 1, 16 * self.trees.len(), |first, block| {
             for (j, o) in block.iter_mut().enumerate() {

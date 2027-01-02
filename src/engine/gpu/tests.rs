@@ -25,7 +25,7 @@
 )]
 
 use super::{Driver, Gpu};
-use crate::engine::{Attention, DType, Device, Engine, Lazy, Mesh, Spec, Window};
+use crate::engine::{Attention, DType, Device, Engine, Group, Lazy, Mesh, Reduction, Spec, Window};
 use crate::error::Result;
 use crate::tensor::quant::{QMatrix, QType};
 use std::cell::Cell;
@@ -67,6 +67,18 @@ pub(super) fn devices() -> &'static Devices {
     })
 }
 
+/// Devices that launch graphs, for the test of these alone.
+#[cfg(target_os = "linux")]
+static ALONE: OnceLock<Vec<Arc<super::cu::Cu>>> = OnceLock::new();
+
+/// Devices that launch the steps of an engine as graphs.
+static GRAPHS: OnceLock<Devices> = OnceLock::new();
+
+/// The devices that run an engine: [`devices`], and those that do so by graphs.
+fn engines() -> impl Iterator<Item = &'static (&'static str, Arc<dyn Driver>)> {
+    devices().iter().chain(GRAPHS.get().into_iter().flatten())
+}
+
 /// Builds the library that stands in for a GPU's, and opens its devices.
 #[cfg(target_os = "linux")]
 fn fake(all: &mut Devices) {
@@ -77,6 +89,22 @@ fn fake(all: &mut Devices) {
     };
     all.push(("CUDA", Arc::new(Cu::cuda(0).unwrap())));
     all.push(("ROCm, waves of 64", Arc::new(Cu::rocm(0).unwrap())));
+    for l in ["CUDA", "ROCM"] {
+        std::env::set_var(format!("MIMIR_{l}_GRAPHS"), "1");
+    }
+    let graphs: Devices = vec![
+        ("CUDA by graphs", Arc::new(Cu::cuda(0).unwrap())),
+        ("ROCm by graphs", Arc::new(Cu::rocm(0).unwrap())),
+    ];
+    assert!(GRAPHS.set(graphs).is_ok());
+    let alone = vec![
+        Arc::new(Cu::cuda(0).unwrap()),
+        Arc::new(Cu::rocm(0).unwrap()),
+    ];
+    assert!(ALONE.set(alone).is_ok());
+    for l in ["CUDA", "ROCM"] {
+        std::env::remove_var(format!("MIMIR_{l}_GRAPHS"));
+    }
     for l in ["CUBLAS", "HIPBLAS"] {
         std::env::set_var(format!("MIMIR_{l}"), "/none");
     }
@@ -164,7 +192,7 @@ fn check_with(what: &str, near: Near, host: bool, f: impl Fn(&mut Engine) -> Res
     let mut g = Engine::new();
     let ts = f(&mut g).unwrap();
     let want = values(&mut g, &ts).unwrap();
-    for (name, d) in devices() {
+    for (name, d) in engines() {
         let mut g = on(d);
         ON_CPU.set(0);
         // Metal's functions may give 0 for a number below the normal ones.
@@ -805,13 +833,195 @@ fn a_mesh() {
         Ok(out)
     };
     let want = train(&[Device::Cpu; 4]).unwrap();
-    for (i, (name, d)) in devices().iter().enumerate() {
+    for (i, (name, d)) in engines().enumerate() {
         let device = Device::Cuda(100 + i);
         super::OPENED.lock().unwrap().push((device, Arc::clone(d)));
         let got = train(&[device; 4]).unwrap();
         for (a, b) in got.iter().zip(&want) {
             assert!((a - b).abs() < 1e-5, "{name}: {a} {b}");
         }
+    }
+}
+
+/// What devices put together is what processors do, and goes from one to the other
+/// if they are of a kind.
+#[test]
+fn groups() {
+    fn all(devices: &[Device], direct: bool) -> Vec<Vec<f64>> {
+        let n = devices.len();
+        let mut g = Group::new(devices).unwrap();
+        assert_eq!((g.devices(), g.size()), (devices.to_vec(), n));
+        let (mut f, mut w) = (Vec::new(), Vec::new());
+        for r in 0..n {
+            let e = g.rank(r).unwrap();
+            let x = floats(e, r as u64, &[4 * n, 300]);
+            // Something the device computes, and a part of it.
+            let x = e.mul_scalar(x, 1.5).unwrap();
+            f.push(e.exp(x).unwrap());
+            w.push(places(e, r as u64, 1000, &[2 * n, 7]));
+        }
+        let before = super::peer::DIRECT.get();
+        let mut got = vec![
+            g.all_gather(&f).unwrap(),
+            g.all_gather(&w).unwrap(),
+            g.broadcast(n - 1, f[n - 1]).unwrap(),
+        ];
+        let mut moves = 3;
+        for by in [
+            Reduction::Sum,
+            Reduction::Max,
+            Reduction::Min,
+            Reduction::Mean,
+        ] {
+            got.push(g.all_reduce(by, &f).unwrap());
+            got.push(g.reduce_scatter(by, &f).unwrap());
+            moves += 2;
+            if by == Reduction::Mean {
+                assert!(g.all_reduce(by, &w).is_err());
+                continue;
+            }
+            got.push(g.all_reduce(by, &w).unwrap());
+            got.push(g.reduce_scatter(by, &w).unwrap());
+            moves += 2;
+        }
+        assert_eq!(
+            super::peer::DIRECT.get() - before,
+            if direct { moves } else { 0 }
+        );
+        let mut out = Vec::new();
+        for ts in got {
+            for (r, t) in ts.into_iter().enumerate() {
+                out.extend(values(g.rank(r).unwrap(), &[t]).unwrap());
+            }
+        }
+        out
+    }
+    let at = |i: usize, d: &Arc<dyn Driver>| {
+        let device = Device::Cuda(200 + i);
+        let mut open = super::OPENED.lock().unwrap();
+        if open.iter().all(|o| o.0 != device) {
+            open.push((device, Arc::clone(d)));
+        }
+        device
+    };
+    let names: Vec<_> = engines()
+        .enumerate()
+        .map(|(i, d)| (d.0, at(i, &d.1)))
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    let named = |n: &str| names.iter().find(|d| d.0 == n).map(|d| d.1);
+    let mut sets = vec![(vec![names[0].1; 3], names[0].0 != "a real Metal")];
+    for (a, b) in [
+        ("CUDA", "CUDA without cuBLAS"),
+        ("ROCm, waves of 32", "ROCm, waves of 64"),
+        ("CUDA by graphs", "CUDA without cuBLAS"),
+    ] {
+        if let (Some(a), Some(b)) = (named(a), named(b)) {
+            sets.extend([(vec![a, b], true), (vec![b, a, a, b], true)]);
+        }
+    }
+    if let (Some(a), Some(b)) = (named("CUDA"), named("ROCm, waves of 32")) {
+        sets.extend([(vec![a, b], false), (vec![a, Device::Cpu, b], false)]);
+    }
+    if names[0].0.starts_with("a real") {
+        // All that this machine has, which two of a kind make direct.
+        let found = super::gpus();
+        if found.len() > 1 {
+            let kind = std::mem::discriminant(&found[0]);
+            let direct = found.iter().all(|d| std::mem::discriminant(d) == kind);
+            sets.push((found, direct));
+        }
+    }
+    for (on, direct) in sets {
+        let (got, want) = (all(&on, direct), all(&vec![Device::Cpu; on.len()], false));
+        assert_eq!(got.len(), want.len());
+        for (a, b) in got.iter().flatten().zip(want.iter().flatten()) {
+            assert!((a - b).abs() <= 1e-5 * b.abs(), "{on:?}: {a} {b}");
+        }
+    }
+}
+
+/// Steps that repeat are launched as one graph, made once, which learns what changed.
+#[test]
+#[cfg(target_os = "linux")]
+fn graphs() {
+    devices();
+    for (name, d) in ["CUDA", "ROCm"]
+        .iter()
+        .zip(ALONE.get().into_iter().flatten())
+    {
+        let mut g = on(&(Arc::clone(d) as Arc<dyn Driver>));
+        let mut cpu = Engine::new();
+        let step = |g: &mut Engine, by: f32, w: Lazy| -> Vec<f64> {
+            let m = g.mark();
+            let x = g.data(&noise(12 * 20, 3), &[12, 20]).unwrap();
+            let mut h = g.matmul(x, w).unwrap();
+            for _ in 0..2 {
+                h = g.softmax(h, 1).unwrap();
+                h = g.cumsum(h, 1).unwrap();
+                h = g.mul_scalar(h, by).unwrap();
+            }
+            let h = g.mul_scalar(h, by).unwrap();
+            let h = g.sum(h, &[0]).unwrap();
+            let out = values(g, &[h]).unwrap().remove(0);
+            g.release(m).unwrap();
+            out
+        };
+        let (w, v) = (floats(&mut g, 1, &[20, 30]), floats(&mut cpu, 1, &[20, 30]));
+        for i in 0..20 {
+            let by = 1.0 + i as f32;
+            let (a, b) = (step(&mut g, by, w), step(&mut cpu, by, v));
+            for (a, b) in a.iter().zip(&b) {
+                assert!((a - b).abs() <= 1e-4 * b.abs().max(1.0), "{name}: {a} {b}");
+            }
+        }
+        let [made, launched, told] = d.graphs();
+        assert!((1..=3).contains(&made), "{name}: {made} graphs");
+        assert!(launched >= 15 && told >= 14, "{name}: {launched} {told}");
+    }
+}
+
+/// How long a step takes whose kernels are launched one by one, and as a graph.
+#[test]
+#[ignore = "a measurement, for a real CUDA device"]
+#[cfg(target_os = "linux")]
+fn steps_by_graphs() {
+    for on_ in ["0", "1", "0", "1"] {
+        std::env::set_var("MIMIR_CUDA_GRAPHS", on_);
+        let d: Arc<dyn Driver> = Arc::new(super::cu::Cu::cuda(0).unwrap());
+        let mut g = on(&d);
+        let mut layers: Vec<Lazy> = (0..24).map(|i| floats(&mut g, i, &[64, 64])).collect();
+        let x = floats(&mut g, 99, &[32, 64]);
+        let mut start = std::time::Instant::now();
+        const STEPS: usize = 1000;
+        for step in 0..STEPS + 200 {
+            if step == 200 {
+                g.read(layers[0]).unwrap();
+                start = std::time::Instant::now();
+            }
+            let m = g.mark();
+            let mut h = x;
+            for &w in &layers {
+                let y = g.matmul(h, w).unwrap();
+                let y = g.tanh(y).unwrap();
+                h = g.add(h, y).unwrap();
+            }
+            let l = g.mul(h, h).unwrap();
+            let l = g.mean(l, &[0, 1]).unwrap();
+            let d = g.grad(l, &layers).unwrap();
+            for (p, d) in layers.iter_mut().zip(d) {
+                let d = g.mul_scalar(d, -1e-3 / (1.0 + step as f32)).unwrap();
+                let n = g.add(*p, d).unwrap();
+                g.assign(*p, n).unwrap();
+            }
+            g.realize(&[l]).unwrap();
+            g.release(m).unwrap();
+        }
+        g.read(layers[0]).unwrap();
+        let us = start.elapsed().as_secs_f64() * 1e6 / STEPS as f64;
+        println!("graphs={on_}: {us:.0} us a step");
     }
 }
 
@@ -846,7 +1056,7 @@ fn a_step_repeated() {
         Ok(out)
     };
     let want = train(Engine::new()).unwrap();
-    for (name, d) in devices() {
+    for (name, d) in engines() {
         let got = train(on(d)).unwrap();
         for (a, b) in got.iter().flatten().zip(want.iter().flatten()) {
             assert!((a - b).abs() < 1e-5, "{name}: {a} {b}");
@@ -856,7 +1066,7 @@ fn a_step_repeated() {
 
 #[test]
 fn errors_change_nothing() {
-    for (name, d) in devices() {
+    for (name, d) in engines() {
         let mut g = on(d);
         let x = g.data(&[1.0, 2.0, 3.0], &[3]).unwrap();
         for bad in [3, -1, i32::MAX, i32::MIN] {
@@ -888,7 +1098,7 @@ fn a_long_queue() {
     use super::text::{bytes, source, Text};
     use super::Mem;
     const LAUNCHES: u32 = 3000;
-    for (name, d) in devices() {
+    for (name, d) in engines() {
         let text = Text {
             outs: &[Ty::I],
             ins: &[],

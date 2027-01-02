@@ -298,13 +298,10 @@ impl Bpe {
 /// CLIP's tokenizer from `texts`, as CLIP's was learned (Go mimir's
 /// `clip.LearnVocab`): the 256 bytes as GPT-2 writes them, alone and
 /// ending a word (`</w>`), then the pairs that most often stand side by
-/// side in the texts' words ([`learn_merges`](super::learn_merges)), then
+/// side in the texts' words ([`learn_merges`](crate::text::learn_merges)), then
 /// `<|startoftext|>` and `<|endoftext|>`. Words are cut as the tokenizer
 /// cuts them, from the lowercased text.
-pub(crate) fn learn_clip_vocab<S: AsRef<str>>(
-    texts: &[S],
-    size: usize,
-) -> (Vec<String>, Vec<String>) {
+pub fn learn_clip_vocab<S: AsRef<str>>(texts: &[S], size: usize) -> (Vec<String>, Vec<String>) {
     let mut tokens: Vec<String> = (0..=255u8).map(|b| printable(b).to_string()).collect();
     tokens.extend((0..=255u8).map(|b| format!("{}{END}", printable(b))));
     let mut counts: HashMap<String, usize> = HashMap::new();

@@ -15,13 +15,14 @@
 //! Any saved table model, behind one type.
 
 use super::naive_bayes::Gaps;
-use super::saved::{Scaling, Tables, DAMAGED, OTHER};
+use super::saved::{Scaling, Tables, DAMAGED, GAPS, OTHER};
 use super::{
     FittedBernoulliNb, FittedGaussianMixture, FittedGaussianNb, FittedGradientBoostingClassifier,
     FittedGradientBoostingRegressor, FittedIsolationForest, FittedKMeans, FittedKnnClassifier,
-    FittedKnnRegressor, FittedLinearRegression, FittedLinearSvc, FittedLogisticRegression,
-    FittedMlpClassifier, FittedMlpRegressor, FittedMultinomialNb, FittedPca,
-    FittedRandomForestClassifier, FittedSvc, FittedSvr, Predict, PredictProba, Restore, Transform,
+    FittedKnnRegressor, FittedLinearRegression, FittedLinearSvc, FittedLof,
+    FittedLogisticRegression, FittedMlpClassifier, FittedMlpRegressor, FittedMultinomialNb,
+    FittedPca, FittedRandomForestClassifier, FittedSvc, FittedSvr, Predict, PredictProba, Restore,
+    Transform,
 };
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
@@ -44,8 +45,10 @@ pub enum Answers {
     Label(usize),
     /// How likely each group is, of a clustering. The largest is the row's.
     Groups(usize),
-    /// How unusual the row is, from 0 to 1: anomalies are above
-    /// [`TableModel::unusual_above`].
+    /// How unusual the row is: anomalies are above
+    /// [`TableModel::unusual_above`]. From 0 to 1 of an isolation forest;
+    /// about 1 for an ordinary row, and more for others, of a local outlier
+    /// factor.
     Unusual,
     /// The row's place along each component.
     Components(usize),
@@ -198,7 +201,8 @@ impl TableModel {
         self.0.answers
     }
 
-    /// The score above which a row is an anomaly, of an isolation forest.
+    /// The score above which a row is an anomaly, of an isolation forest or a
+    /// local outlier factor.
     pub fn unusual_above(&self) -> Option<f64> {
         self.0.above
     }
@@ -343,7 +347,7 @@ fn label<M: Predict<Output = usize> + Send + Sync + 'static>(
     (Answers::Label(k), Box::new(run))
 }
 
-/// A naive Bayes model, of which Go mimir's leave missing values out.
+/// A naive Bayes model, of which Go mimir's and some leave missing values out.
 fn bayes<M: PredictProba + Gaps + Clone + Send + Sync + 'static>(
     m: M,
     theirs: bool,
@@ -404,7 +408,7 @@ fn read(model: &Model) -> Result<Inner> {
             likely(FittedLogisticRegression::restore(model)?)
         }
     } else if has("Prior") {
-        let theirs = !has("Count");
+        let theirs = !has("Count") || t.is("Missing");
         let (made, gaps) = match t.text("Kind") {
             "gaussian" => bayes(FittedGaussianNb::restore(model)?, theirs),
             "multinomial" => bayes(FittedMultinomialNb::restore(model)?, theirs),
@@ -434,6 +438,16 @@ fn read(model: &Model) -> Result<Inner> {
             let (answers, run) = likely(mixed?);
             (Answers::Groups(answers.width()), run)
         }
+    } else if has("Density") {
+        let mut m = FittedLof::restore(model)?;
+        scaled(m.unscale());
+        above = Some(-m.offset());
+        let run = move |x: &Matrix, y: &mut Matrix, _: &mut Vec<usize>| {
+            m.score_samples_into(x, y.as_mut_slice())?;
+            y.as_mut_slice().iter_mut().for_each(|v| *v = -*v);
+            Ok(())
+        };
+        (Answers::Unusual, Box::new(run) as Box<Run>)
     } else if has("X") && has("Y") {
         if classes > 0 {
             let mut m = FittedKnnClassifier::restore(model)?;
@@ -467,6 +481,9 @@ fn read(model: &Model) -> Result<Inner> {
         return Err(OTHER);
     };
     let features = features?;
+    if has(GAPS) {
+        missing = Missing::As(t.floats(GAPS, features)?);
+    }
     if features == 0 || answers.width() == 0 {
         return Err(DAMAGED);
     }

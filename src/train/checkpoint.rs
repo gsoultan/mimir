@@ -70,6 +70,71 @@ impl Out {
     }
 }
 
+/// Writes what training needs to go on into the folder `dir`, over the
+/// checkpoint there: the file that a [`Trainer`](super::Trainer) writes after
+/// each epoch and resumes from, for those that take the steps themselves.
+/// `epochs` is how many are done. With a [`Sharded`](super::Sharded), call its
+/// `give_back` and `give_back_states` before.
+///
+/// ```
+/// use mimir::nn::{optim::Optimizer, Linear};
+/// use mimir::random::Rng;
+/// use mimir::tensor::Tape;
+/// use mimir::train::{load_checkpoint, save_checkpoint};
+///
+/// # let dir = std::env::temp_dir().join(format!("checkpoint-{}", std::process::id()));
+/// let mut tape = Tape::new();
+/// let mut net = Linear::new(&mut tape, 3, 2, &mut Rng::seed_from_u64(1))?;
+/// let mut opt = Optimizer::adam(0.01);
+/// assert_eq!(load_checkpoint(&dir, &mut net, &mut tape, &mut opt)?, None);
+/// save_checkpoint(&dir, &mut net, &tape, &opt, 7)?;
+/// assert_eq!(load_checkpoint(&dir, &mut net, &mut tape, &mut opt)?, Some(7));
+/// # std::fs::remove_dir_all(&dir)?;
+/// # Ok::<(), mimir::StatError>(())
+/// ```
+///
+/// # Errors
+///
+/// [`StatError::Io`] if the file can't be written. The one before then stays.
+pub fn save_checkpoint(
+    dir: impl AsRef<Path>,
+    net: &mut (impl Module<f32> + ?Sized),
+    tape: &Tape<f32>,
+    opt: &Optimizer<f32>,
+    epochs: usize,
+) -> Result<()> {
+    let mut states = States::default();
+    states.take(net);
+    let at = Progress {
+        epochs,
+        scale: None,
+        fine: 0,
+        best: f64::NAN,
+        since: 0,
+    };
+    save(dir.as_ref(), tape, opt, &states, &at)
+}
+
+/// Reads the checkpoint in the folder `dir`, of a
+/// [`Trainer`](super::Trainer) or of [`save_checkpoint`], and returns how many
+/// epochs are done, or `None` if there is no checkpoint.
+///
+/// # Errors
+///
+/// [`StatError::InvalidParameter`] if it is damaged or of another network or
+/// optimizer, and [`StatError::Io`] if it can't be read. Nothing changes then.
+pub fn load_checkpoint(
+    dir: impl AsRef<Path>,
+    net: &mut (impl Module<f32> + ?Sized),
+    tape: &mut Tape<f32>,
+    opt: &mut Optimizer<f32>,
+) -> Result<Option<usize>> {
+    let mut states = States::default();
+    states.take(net);
+    let at = load(dir.as_ref(), net, tape, opt, &mut states)?;
+    Ok(at.map(|a| a.epochs))
+}
+
 /// Replaces the checkpoint in `dir`.
 pub(super) fn save(
     dir: &Path,

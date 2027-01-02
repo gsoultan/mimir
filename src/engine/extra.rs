@@ -92,6 +92,12 @@ impl Pattern {
     pub fn entries(&self) -> usize {
         self.entries
     }
+
+    /// How many entries each row has: floats, `[rows]`.
+    #[must_use]
+    pub fn degrees(&self) -> Lazy {
+        self.degrees
+    }
 }
 
 const NO_SECOND: &str = "the operation has no second derivative";
@@ -259,8 +265,8 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// [`StatError::InvalidParameter`] for an entry outside the matrix or
-    /// past the memory limit.
+    /// [`StatError::InvalidParameter`] for an entry outside the matrix,
+    /// [`StatError::MemoryBudget`] past the memory limit.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     pub fn pattern(&mut self, rows: usize, cols: usize, at: &[(u32, u32)]) -> Result<Pattern> {
         const BIG: StatError = StatError::InvalidParameter("the pattern is too large");
@@ -321,6 +327,27 @@ impl Engine {
             row_of,
             degrees: self.data(&d, &[rows])?,
         })
+    }
+
+    /// The pattern of the transposed matrix: an edge `a → b` of a graph as
+    /// `b → a`.
+    ///
+    /// # Errors
+    ///
+    /// As [`pattern`](Engine::pattern), and if `p` belongs to another
+    /// engine.
+    pub fn transposed_pattern(&mut self, p: &Pattern) -> Result<Pattern> {
+        let (mut row, mut col) = (vec![0; p.entries], vec![0; p.entries]);
+        if p.entries > 0 {
+            self.realize(&[p.row_of, p.by_row.list])?;
+            self.read_i32(p.row_of, &mut row)?;
+            self.read_i32(p.by_row.list, &mut col)?;
+        }
+        let at = col.iter().zip(&row);
+        let at: Vec<(u32, u32)> = at
+            .map(|(&c, &r)| (c.cast_unsigned(), r.cast_unsigned()))
+            .collect();
+        self.pattern(p.cols, p.rows, &at)
     }
 
     /// Row `s` of the result adds up the rows of `x` that `by` lists for

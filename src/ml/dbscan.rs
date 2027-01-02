@@ -16,7 +16,7 @@
 
 use super::kdtree::KdTree;
 use super::knn::Distance;
-use super::{check_train, par, try_vec};
+use super::{check_len, check_predict, check_train, par, try_vec, Predict};
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
 
@@ -117,6 +117,8 @@ impl Dbscan {
             labels,
             core,
             n_clusters: clusters,
+            eps: self.eps,
+            metric: self.metric,
         })
     }
 }
@@ -127,6 +129,8 @@ pub struct FittedDbscan {
     labels: Vec<Option<usize>>,
     core: Vec<bool>,
     n_clusters: usize,
+    eps: f64,
+    metric: Distance,
 }
 
 impl FittedDbscan {
@@ -143,5 +147,89 @@ impl FittedDbscan {
     /// The number of clusters found.
     pub fn n_clusters(&self) -> usize {
         self.n_clusters
+    }
+
+    /// A model of the clusters for new rows, from `x`, the training rows. It
+    /// keeps the core points.
+    ///
+    /// ```
+    /// use mimir::linalg::Matrix;
+    /// use mimir::ml::{Dbscan, Predict};
+    ///
+    /// # fn main() -> mimir::Result<()> {
+    /// let x = Matrix::from_rows(&[vec![0.0], vec![0.1], vec![0.2], vec![5.0], vec![5.1], vec![5.2]])?;
+    /// let groups = Dbscan::new(0.3, 3).fit(&x)?.groups(&x)?;
+    /// let new = Matrix::from_rows(&[vec![5.4], vec![2.0], vec![-0.1]])?;
+    /// assert_eq!(groups.predict(&new)?, [Some(1), None, Some(0)]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::DimensionMismatch`] if `x` has not as many rows.
+    pub fn groups(&self, x: &Matrix) -> Result<DbscanGroups> {
+        check_train(x)?;
+        check_len(self.labels.len(), x.rows())?;
+        let (mut rows, mut of) = (Vec::new(), Vec::new());
+        for (i, label) in self.labels.iter().enumerate() {
+            if let (true, Some(c)) = (self.core[i], label) {
+                rows.extend_from_slice(x.row(i));
+                of.push(*c);
+            }
+        }
+        let tree = if of.is_empty() {
+            None
+        } else {
+            let rows = Matrix::from_vec(of.len(), x.cols(), rows)?;
+            Some(KdTree::new(&rows, self.metric)?)
+        };
+        Ok(DbscanGroups {
+            tree,
+            of,
+            within: self.metric.reduce(self.eps),
+            features: x.cols(),
+        })
+    }
+}
+
+/// The clusters of a [`Dbscan`] for new rows: each joins that of the nearest
+/// core point if it is within `eps`, and is noise, `None`, otherwise. See
+/// [`FittedDbscan::groups`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbscanGroups {
+    /// The core points, if there are any.
+    tree: Option<KdTree>,
+    /// The cluster of each.
+    of: Vec<usize>,
+    /// `eps`, in the tree's measure.
+    within: f64,
+    features: usize,
+}
+
+impl Predict for DbscanGroups {
+    type Output = Option<usize>;
+
+    fn predict_into(&self, x: &Matrix, out: &mut [Option<usize>]) -> Result<()> {
+        check_predict(x, self.features)?;
+        check_len(x.rows(), out.len())?;
+        let Some(tree) = &self.tree else {
+            out.fill(None);
+            return Ok(());
+        };
+        par::rows(out, 1, 64 * self.features, |first, block| {
+            for (j, o) in block.iter_mut().enumerate() {
+                let mut best = [(f64::INFINITY, 0)];
+                let found = tree.nearest(x.row(first + j), None, &mut best);
+                let [(far, core)] = best;
+                let near = found == 1 && far <= self.within;
+                *o = if near {
+                    self.of.get(core).copied()
+                } else {
+                    None
+                };
+            }
+        });
+        Ok(())
     }
 }

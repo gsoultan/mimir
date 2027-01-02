@@ -71,8 +71,9 @@ pub enum StatError {
         iterations: usize,
     },
     /// A computation needed more memory than
-    /// [`Tape::set_memory_budget`](crate::tensor::Tape::set_memory_budget)
-    /// allows.
+    /// [`Tape::set_memory_budget`](crate::tensor::Tape::set_memory_budget) or
+    /// [`Engine::set_memory_limit`](crate::engine::Engine::set_memory_limit)
+    /// allows, or than a device has.
     MemoryBudget,
     /// A model file is damaged. The message says how.
     BadModel(&'static str),

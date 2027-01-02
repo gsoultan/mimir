@@ -39,7 +39,7 @@
 //! assert_eq!(cache.len(), 1);
 //! ```
 
-use super::{Activation, LayerNorm, Linear, Module, RmsNorm};
+use super::{projections, Activation, LayerNorm, Linear, Module, RmsNorm};
 use crate::error::{Result, StatError};
 use crate::random::Rng;
 use crate::tensor::{Float, Tape, Var};
@@ -317,6 +317,13 @@ impl<T: Float> KvCache<T> {
         })
     }
 
+    /// Keeps the first `n` positions and forgets the others: what a text
+    /// that starts like the last one need not read again. Nothing changes
+    /// if it holds no more than that.
+    pub fn truncate(&mut self, n: usize) {
+        self.len = self.len.min(n);
+    }
+
     /// The positions held.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -429,10 +436,21 @@ impl SelfAttention {
             ));
         }
         let d = embed / heads;
+        let [q, k, v] = if rng.seeded() {
+            let outs = [heads * d, kv_heads * d, kv_heads * d];
+            let bound = 1.0 / (embed as f64).sqrt();
+            projections(tape, embed, outs, bound, bias.then_some(bound), rng)?
+        } else {
+            [
+                Linear::with_bias(tape, embed, heads * d, bias, rng)?,
+                Linear::with_bias(tape, embed, kv_heads * d, bias, rng)?,
+                Linear::with_bias(tape, embed, kv_heads * d, bias, rng)?,
+            ]
+        };
         Ok(Self {
-            q: Linear::with_bias(tape, embed, heads * d, bias, rng)?,
-            k: Linear::with_bias(tape, embed, kv_heads * d, bias, rng)?,
-            v: Linear::with_bias(tape, embed, kv_heads * d, bias, rng)?,
+            q,
+            k,
+            v,
             out: Linear::with_bias(tape, heads * d, embed, bias, rng)?,
             heads,
             kv_heads,
@@ -874,6 +892,19 @@ mod tests {
                 at += len;
             }
             assert_eq!(cache.len(), s);
+            // The last two again.
+            cache.truncate(s - 2);
+            cache.truncate(s);
+            assert_eq!(cache.len(), s - 2);
+            let mut part = Vec::with_capacity(b * 2 * e);
+            for n in 1..=b {
+                part.extend_from_slice(&x[(n * s - 2) * e..n * s * e]);
+            }
+            let p = ok(tape.input_slice(&[b, 2, e], &part));
+            let y = ok(block.step(&mut tape, p, Some(&mut cache)));
+            for (n, row) in data(&tape, y).chunks(2 * e).enumerate() {
+                got[((n + 1) * s - 2) * e..(n + 1) * s * e].copy_from_slice(row);
+            }
             for (a, w) in got.iter().zip(&want) {
                 assert!((a - w).abs() < 1e-10, "{llama}: {a} {w}");
             }

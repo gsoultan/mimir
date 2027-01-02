@@ -16,7 +16,7 @@
 //! batch first (`[batch, time, features]`), any number of stacked
 //! layers, in one direction or both.
 
-use super::{last_dim, uniform, Module};
+use super::{last_dim, uniform, uniform_turned, Module};
 use crate::error::{Result, StatError};
 use crate::random::Rng;
 use crate::tensor::{Float, ScanFn, Tape, Var};
@@ -94,6 +94,8 @@ pub struct Recurrent {
     last: Vec<(Var, Option<Var>)>,
     /// Steps between the states that training keeps, 0 for all values.
     every: usize,
+    /// What Go mimir would draw the masks between layers from.
+    masks: Option<Rng>,
     /// Dropout on every layer's output but the last (PyTorch's
     /// `dropout` argument), active in training mode.
     drop: Option<super::Dropout>,
@@ -164,12 +166,14 @@ impl Recurrent {
         }
         let g = cell.gates() * hidden;
         let bound = 1.0 / (hidden as f64).sqrt();
+        // Go mimir takes the seed of the dropout between layers first.
+        let masks = rng.seeded().then(|| rng.masks());
         let mut out = Vec::with_capacity(layers * dirs);
         for l in 0..layers * dirs {
             let inp = if l < dirs { input } else { dirs * hidden };
             out.push(Layer {
-                w_ih: tape.param(uniform(&[inp, g], bound, rng)?)?,
-                w_hh: tape.param(uniform(&[hidden, g], bound, rng)?)?,
+                w_ih: tape.param(uniform_turned([inp, g], bound, rng)?)?,
+                w_hh: tape.param(uniform_turned([hidden, g], bound, rng)?)?,
                 bias: if spec.bias {
                     let b_ih = tape.param(uniform(&[g], bound, rng)?)?;
                     Some((b_ih, tape.param(uniform(&[g], bound, rng)?)?))
@@ -189,6 +193,7 @@ impl Recurrent {
             last: Vec::new(),
             every: 0,
             drop: None,
+            masks,
         })
     }
 
@@ -204,9 +209,13 @@ impl Recurrent {
 
     /// Drops each layer's outputs but the last with probability `p` while
     /// training (PyTorch's `dropout`, Go mimir's `LayerDropout`), masks drawn
-    /// from `seed`.
+    /// from `seed`, or those of Go mimir if the layers were made with
+    /// [`Rng::manual_seed`](crate::random::Rng::manual_seed).
     pub fn with_layer_dropout(mut self, p: f64, seed: u64) -> Result<Self> {
-        self.drop = Some(super::Dropout::new(p, seed)?);
+        self.drop = Some(match &self.masks {
+            Some(masks) => super::Dropout::of(p, masks.clone())?,
+            None => super::Dropout::new(p, seed)?,
+        });
         Ok(self)
     }
 

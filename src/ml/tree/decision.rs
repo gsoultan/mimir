@@ -17,6 +17,7 @@
 use super::bins::Bins;
 use super::category::{check_tree_predict, check_tree_rows, prepare, tag_widths, Category};
 use super::grow::{Criterion, GrowConfig, GrowWork, Grower, Tree};
+use super::look::FittedTree;
 use super::packed::{self, Amounts, Classes, PackedGrower, Target};
 use super::tuned::{self, Grown, Truth};
 use super::walk::{each_leaf, with_block};
@@ -736,6 +737,11 @@ macro_rules! impl_classifier {
                 self.n_features
             }
 
+            /// The trees, to look at.
+            pub fn trees(&self) -> impl ExactSizeIterator<Item = FittedTree<'_>> + '_ {
+                self.grown().iter().map(FittedTree::of)
+            }
+
             /// Each feature's share of the total impurity decrease
             /// (mean decrease in impurity); sums to 1 unless no split was
             /// made.
@@ -749,8 +755,8 @@ macro_rules! impl_classifier {
                 check_len(self.n_classes, out.len())?;
                 check_tree_rows(row)?;
                 out.iter_mut().for_each(|v| *v = 0.0);
-                let scale = 1.0 / self.trees().len() as f64;
-                for t in self.trees() {
+                let scale = 1.0 / self.grown().len() as f64;
+                for t in self.grown() {
                     for (a, v) in out.iter_mut().zip(t.predict(row)) {
                         *a += v;
                     }
@@ -765,7 +771,7 @@ macro_rules! impl_classifier {
             fn predict_into(&self, x: &Matrix, out: &mut [usize]) -> Result<()> {
                 check_tree_predict(x, self.n_features)?;
                 check_len(x.rows(), out.len())?;
-                predict_class(self.trees(), self.n_classes, x, out)
+                predict_class(self.grown(), self.n_classes, x, out)
             }
         }
 
@@ -776,7 +782,7 @@ macro_rules! impl_classifier {
             fn predict_proba_into(&self, x: &Matrix, out: &mut Matrix) -> Result<()> {
                 check_tree_predict(x, self.n_features)?;
                 check_out(out, x.rows(), self.n_classes)?;
-                predict_mean(self.trees(), x, self.n_classes, out.as_mut_slice());
+                predict_mean(self.grown(), x, self.n_classes, out.as_mut_slice());
                 Ok(())
             }
         }
@@ -791,6 +797,11 @@ macro_rules! impl_regressor {
                 self.n_features
             }
 
+            /// The trees, to look at.
+            pub fn trees(&self) -> impl ExactSizeIterator<Item = FittedTree<'_>> + '_ {
+                self.grown().iter().map(FittedTree::of)
+            }
+
             /// Each feature's share of the total squared-error decrease;
             /// sums to 1 unless no split was made.
             pub fn feature_importances(&self) -> &[f64] {
@@ -801,8 +812,8 @@ macro_rules! impl_regressor {
             pub fn predict_one(&self, row: &[f64]) -> Result<f64> {
                 check_len(self.n_features, row.len())?;
                 check_tree_rows(row)?;
-                let s: f64 = self.trees().iter().map(|t| t.predict(row)[0]).sum();
-                Ok(s * (1.0 / self.trees().len() as f64))
+                let s: f64 = self.grown().iter().map(|t| t.predict(row)[0]).sum();
+                Ok(s * (1.0 / self.grown().len() as f64))
             }
         }
 
@@ -811,7 +822,7 @@ macro_rules! impl_regressor {
             fn predict_into(&self, x: &Matrix, out: &mut [f64]) -> Result<()> {
                 check_tree_predict(x, self.n_features)?;
                 check_len(x.rows(), out.len())?;
-                predict_mean(self.trees(), x, 1, out);
+                predict_mean(self.grown(), x, 1, out);
                 Ok(())
             }
         }
@@ -923,7 +934,7 @@ pub struct FittedDecisionTreeClassifier {
 }
 
 impl FittedDecisionTreeClassifier {
-    fn trees(&self) -> &[Tree] {
+    fn grown(&self) -> &[Tree] {
         &self.tree
     }
 
@@ -1018,7 +1029,7 @@ pub struct FittedDecisionTreeRegressor {
 }
 
 impl FittedDecisionTreeRegressor {
-    fn trees(&self) -> &[Tree] {
+    fn grown(&self) -> &[Tree] {
         &self.tree
     }
 
@@ -1170,7 +1181,7 @@ pub struct FittedRandomForestClassifier {
 }
 
 impl FittedRandomForestClassifier {
-    fn trees(&self) -> &[Tree] {
+    fn grown(&self) -> &[Tree] {
         &self.trees
     }
 
@@ -1273,7 +1284,7 @@ pub struct FittedRandomForestRegressor {
 }
 
 impl FittedRandomForestRegressor {
-    fn trees(&self) -> &[Tree] {
+    fn grown(&self) -> &[Tree] {
         &self.trees
     }
 

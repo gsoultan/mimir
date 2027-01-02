@@ -83,7 +83,7 @@ impl<'a> Mat<'a> {
 
     /// The matrix from element `(i, j)` on.
     #[inline]
-    fn from(&self, i: usize, j: usize) -> Self {
+    pub(super) fn from(&self, i: usize, j: usize) -> Self {
         let d = i
             .cast_signed()
             .wrapping_mul(self.rs)
@@ -885,6 +885,9 @@ pub(crate) fn gemm(
     } else {
         looma::current_num_threads().min(work / TASK).max(1)
     };
+    if super::halves::suits([m, k, n]) {
+        return super::halves::gemm(a, b, c, ldc, [m, k, n], acc, threads);
+    }
     if m <= DOTS && a.cs == 1 && b.rs == 1 && k >= 16 {
         let threads = if serial {
             1

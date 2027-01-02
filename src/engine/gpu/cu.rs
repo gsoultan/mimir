@@ -26,16 +26,14 @@
 use super::dialect::{Dialect, Lang, GROUP};
 use super::gemm::{Gemm, Matrix};
 use super::gen::numbered;
-use super::Driver;
+use super::{Beside, Driver};
 use crate::error::{Result, StatError};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
-
-mod clock;
-use clock::Clock;
 
 type Handle = *mut c_void;
 
@@ -106,6 +104,11 @@ macro_rules! table {
     };
 }
 
+mod clock;
+mod graphs;
+use clock::Clock;
+use graphs::Deck;
+
 table! {
     /// The runtime. Addresses of device memory are integers.
     Runtime:
@@ -159,6 +162,33 @@ table! {
     elapsed, c"cuEventElapsedTime", c"hipEventElapsedTime", (*mut f32, Handle, Handle);
 }
 
+table! {
+    /// What two devices do together.
+    Pairs:
+    follow, c"cuStreamWaitEvent", c"hipStreamWaitEvent", (Handle, Handle, c_uint);
+    within, c"cuMemcpyDtoDAsync_v2", c"hipMemcpyDtoDAsync", (u64, u64, usize, Handle);
+}
+
+/// Copies from one device to another. The devices are numbers for HIP.
+#[derive(Clone, Copy)]
+enum Across {
+    Cuda(unsafe extern "C" fn(u64, Handle, u64, Handle, usize, Handle) -> c_int),
+    Hip(unsafe extern "C" fn(u64, c_int, u64, c_int, usize, Handle) -> c_int),
+}
+
+impl Across {
+    fn load(lib: Library, hip: bool) -> Option<Self> {
+        // SAFETY: the types are those of the headers.
+        unsafe {
+            Some(if hip {
+                Self::Hip(lib.get(c"hipMemcpyPeerAsync")?)
+            } else {
+                Self::Cuda(lib.get(c"cuMemcpyPeerAsync")?)
+            })
+        }
+    }
+}
+
 /// Makes the device the one that the calling thread's calls are for.
 #[derive(Clone, Copy)]
 enum Enter {
@@ -192,6 +222,12 @@ pub(super) struct Cu {
     pace: Option<Pace>,
     /// What measures the kernels' times, if it is asked to.
     clock: Option<Clock>,
+    /// How it copies from others, and the mark that they wait for.
+    pairs: Option<(Pairs, Across, Handle)>,
+    /// What is held back to be launched as one, if that is asked for.
+    deck: Option<Mutex<Deck>>,
+    /// Whether launches are part of a graph that is being recorded.
+    bare: AtomicBool,
 }
 
 /// Marks in the queue after every so many launches. Whoever launches sleeps at them:
@@ -234,7 +270,7 @@ unsafe impl Send for Cu {}
 unsafe impl Sync for Cu {}
 
 const FAILED: StatError = StatError::InvalidParameter("the GPU's driver failed");
-const FULL: StatError = StatError::InvalidParameter("out of memory");
+const FULL: StatError = StatError::MemoryBudget;
 
 fn check(r: c_int) -> Result<()> {
     match r {
@@ -392,11 +428,14 @@ impl Cu {
             library = ok.then_some((b, h));
         }
         let events = Events::load(lib, dialect.lang == Lang::Hip);
-        let mut marks = [null_mut(); 3];
+        let mut marks = [null_mut(); 4];
         // SAFETY: the device is current, and a mark is written before it is used.
         let make = |e: &Events, m: &mut Handle| unsafe { (e.create)(m, SLEEP) == 0 };
         let asleep = events.filter(|e| marks.iter_mut().all(|m| make(e, m)));
-        let [mark, marks @ ..] = marks;
+        let [mark, end, marks @ ..] = marks;
+        let hip = dialect.lang == Lang::Hip;
+        let pairs = Pairs::load(lib, hip).zip(Across::load(lib, hip));
+        let pairs = pairs.filter(|_| asleep.is_some());
         let launched = Mutex::default();
         let pace = |events| Pace {
             events,
@@ -425,6 +464,12 @@ impl Cu {
             mark: asleep.map(|e| (e, mark)),
             pace: asleep.map(pace),
             clock: timed.map(|e| Clock::new(e, stream, each)),
+            pairs: pairs.map(|(p, a)| (p, a, end)),
+            // With a clock every launch is measured by itself.
+            deck: Deck::new(lib, hip)
+                .filter(|_| timed.is_none())
+                .map(Mutex::new),
+            bare: AtomicBool::new(false),
         })
     }
 
@@ -492,6 +537,9 @@ impl Cu {
         name: impl FnOnce() -> String,
         launch: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        if self.bare.load(Ordering::Relaxed) {
+            return launch();
+        }
         if let Some(p) = &self.pace {
             check(p.step(self.stream))?;
         }
@@ -626,7 +674,8 @@ impl Driver for Cu {
         // Kernels that use the memory may still be queued. Nothing can be
         // done about a failure: the memory stays.
         self.timed("free", 0, || {
-            if self.enter.now().is_ok() && self.wait().is_ok() {
+            let held = self.flush();
+            if held.is_ok() && self.enter.now().is_ok() && self.wait().is_ok() {
                 // SAFETY: the caller gives up memory of this device.
                 unsafe { (self.rt.free)(ptr) };
             }
@@ -634,6 +683,7 @@ impl Driver for Cu {
     }
 
     unsafe fn upload(&self, to: u64, at: usize, from: &[u8]) -> Result<()> {
+        let _held = self.flush()?;
         self.enter.now()?;
         let p = from.as_ptr().cast();
         self.timed("upload", from.len(), || {
@@ -645,6 +695,7 @@ impl Driver for Cu {
     }
 
     unsafe fn download(&self, to: &mut [f32], from: u64) -> Result<()> {
+        let _held = self.flush()?;
         self.enter.now()?;
         let bytes = size_of_val(to);
         self.timed("download", bytes, || {
@@ -699,18 +750,132 @@ impl Driver for Cu {
         params: &[i32],
         errors: u64,
     ) -> Result<()> {
-        const MOST: usize = 32;
+        let _held = self.flush()?;
+        // SAFETY: as the caller promises.
+        unsafe { self.start(kernel, groups, threads, bufs, params, errors) }
+    }
+
+    unsafe fn later(
+        &self,
+        kernel: u64,
+        groups: u32,
+        threads: usize,
+        bufs: &[u64],
+        params: &[i32],
+        errors: u64,
+    ) -> Result<()> {
+        if self.hold_kernel(kernel, groups, threads, bufs, params, errors)? {
+            return Ok(());
+        }
+        // SAFETY: as the caller promises.
+        unsafe { self.start(kernel, groups, threads, bufs, params, errors) }
+    }
+
+    fn go(&self) -> Result<()> {
+        self.flush().map(|_| ())
+    }
+
+    fn beside(&self) -> Option<Beside> {
+        let (.., end) = self.pairs?;
+        let (hip, owner) = match self.enter {
+            Enter::Cuda(_, ctx) => (false, ctx as u64),
+            Enter::Hip(_, dev) => (true, u64::try_from(dev).ok()?),
+        };
+        Some(Beside {
+            hip,
+            owner,
+            event: end as u64,
+        })
+    }
+
+    fn mark(&self) -> Result<()> {
+        let _held = self.flush()?;
+        let ((.., end), (events, _)) = self.pairs.zip(self.mark).ok_or(FAILED)?;
         self.enter.now()?;
-        let mut args = [null::<c_void>(); MOST + 2];
-        let n = bufs.len();
-        if n > MOST {
-            return Err(FAILED);
+        // SAFETY: the event and the stream are the device's.
+        check(unsafe { (events.record)(end, self.stream) })
+    }
+
+    unsafe fn follow(&self, other: Beside) -> Result<()> {
+        let _held = self.flush()?;
+        let (pairs, ..) = self.pairs.ok_or(FAILED)?;
+        self.enter.now()?;
+        // SAFETY: the event is that of an open device of the same driver.
+        check(unsafe { (pairs.follow)(self.stream, other.event as Handle, 0) })
+    }
+
+    unsafe fn pull(&self, to: u64, other: Beside, from: u64, bytes: usize) -> Result<()> {
+        let _held = self.flush()?;
+        let (pairs, across, _) = self.pairs.ok_or(FAILED)?;
+        let me = self.beside().ok_or(FAILED)?;
+        self.enter.now()?;
+        let stream = self.stream;
+        // SAFETY: the caller gives memory of this device and of `other`, which
+        // is open, with room for so many bytes.
+        let copy = || {
+            check(unsafe {
+                match across {
+                    _ if me.owner == other.owner => (pairs.within)(to, from, bytes, stream),
+                    Across::Cuda(f) => {
+                        let (me, other) = (me.owner as Handle, other.owner as Handle);
+                        f(to, me, from, other, bytes, stream)
+                    }
+                    Across::Hip(f) => f(
+                        to,
+                        me.owner as c_int,
+                        from,
+                        other.owner as c_int,
+                        bytes,
+                        stream,
+                    ),
+                }
+            })
+        };
+        self.timed("copy", bytes, copy)
+    }
+
+    fn clock(&self) -> Option<String> {
+        self.clock.as_ref().map(Clock::tell)
+    }
+
+    fn cores(&self) -> usize {
+        self.cores
+    }
+
+    fn bytes(&self) -> bool {
+        self.bytes
+    }
+
+    fn library(&self, g: &Gemm) -> bool {
+        self.blas.is_some() && g.half == [false; 3]
+    }
+
+    unsafe fn product(&self, g: &Gemm, bufs: [u64; 3]) -> Result<()> {
+        if self.hold_product(g, bufs)? {
+            return Ok(());
         }
-        for (a, b) in args.iter_mut().zip(bufs) {
-            *a = (&raw const *b).cast();
-        }
-        args[n] = params.as_ptr().cast();
-        args[n + 1] = (&raw const errors).cast();
+        // SAFETY: as the caller promises.
+        unsafe { self.multiply(g, bufs) }
+    }
+}
+
+impl Cu {
+    /// Launches a kernel now.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Driver::launch`].
+    unsafe fn start(
+        &self,
+        kernel: u64,
+        groups: u32,
+        threads: usize,
+        bufs: &[u64],
+        params: &[i32],
+        errors: u64,
+    ) -> Result<()> {
+        self.enter.now()?;
+        let args = numbers(bufs, params, &errors)?;
         let threads = c_uint::try_from(threads).map_err(|_| FAILED)?;
         // SAFETY: the kernel takes the buffers, its parameters, of which it
         // has as many as `params`, and the error word. They are copied
@@ -735,23 +900,12 @@ impl Driver for Cu {
         self.timed("launch", 0, || self.queue(kernel, groups, String::new, run))
     }
 
-    fn clock(&self) -> Option<String> {
-        self.clock.as_ref().map(Clock::tell)
-    }
-
-    fn cores(&self) -> usize {
-        self.cores
-    }
-
-    fn bytes(&self) -> bool {
-        self.bytes
-    }
-
-    fn library(&self, g: &Gemm) -> bool {
-        self.blas.is_some() && g.half == [false; 3]
-    }
-
-    unsafe fn product(&self, g: &Gemm, bufs: [u64; 3]) -> Result<()> {
+    /// Asks the library for a product now.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Driver::product`].
+    unsafe fn multiply(&self, g: &Gemm, bufs: [u64; 3]) -> Result<()> {
         let (blas, h) = self.blas.as_ref().ok_or(FAILED)?;
         self.enter.now()?;
         let int = |v: usize| c_int::try_from(v).map_err(|_| FAILED);
@@ -809,4 +963,23 @@ impl Driver for Cu {
         let name = || format!("product: {m} x {n} by {k}, {batch} of them");
         self.timed("launch", 0, || self.queue(own as u64 | 1, 0, name, run))
     }
+}
+
+/// The most buffers of a kernel.
+const MOST: usize = 32;
+
+/// Where a kernel's arguments are: the buffers, its parameters, and the word for
+/// errors.
+fn numbers(bufs: &[u64], params: &[i32], errors: &u64) -> Result<[*const c_void; MOST + 2]> {
+    let mut args = [null::<c_void>(); MOST + 2];
+    let n = bufs.len();
+    if n > MOST {
+        return Err(FAILED);
+    }
+    for (a, b) in args.iter_mut().zip(bufs) {
+        *a = (&raw const *b).cast();
+    }
+    args[n] = params.as_ptr().cast();
+    args[n + 1] = (&raw const *errors).cast();
+    Ok(args)
 }

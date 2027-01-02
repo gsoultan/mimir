@@ -17,7 +17,8 @@
 //! linear layer, and the graph layers GCN, GraphSAGE and GAT (PyTorch
 //! Geometric's `GCNConv`, `SAGEConv` and `GATConv`) over a [`Graph`].
 
-use super::{check_dim, last_dim, uniform, Linear, Module};
+use super::{check_dim, last_dim, uniform, uniform_turned, Linear, Module};
+use crate::engine::{Engine, Pattern};
 use crate::error::{Result, StatError};
 use crate::random::Rng;
 use crate::tensor::{Conv1d, Conv3d, Float, QMatrix, QType, Shape, Tape, Tensor, Var, MAX_DIMS};
@@ -358,7 +359,7 @@ impl Lora {
             tape.set_trainable(b, false)?;
         }
         // PEFT: A from kaiming_uniform(a = √5), bound 1/√in.
-        let a = tape.param(uniform(&[inp, rank], 1.0 / (inp as f64).sqrt(), rng)?)?;
+        let a = tape.param(uniform_turned([inp, rank], 1.0 / (inp as f64).sqrt(), rng)?)?;
         let b = tape.param(Tensor::zeros(&[rank, out])?)?;
         Ok(Self {
             base,
@@ -480,7 +481,7 @@ impl QuantizedLinear {
     ) -> Result<Self> {
         check_dim("rank must be at least 1", rank)?;
         let (inp, out) = (self.weight.cols(), self.weight.rows());
-        let a = tape.param(uniform(&[inp, rank], 1.0 / (inp as f64).sqrt(), rng)?)?;
+        let a = tape.param(uniform_turned([inp, rank], 1.0 / (inp as f64).sqrt(), rng)?)?;
         let b = tape.param(Tensor::zeros(&[rank, out])?)?;
         self.adapter = Some((a, b, alpha / rank as f64));
         Ok(self)
@@ -591,6 +592,33 @@ impl Graph {
         Self::new(self.nodes, &self.loop_src, &self.loop_dst)
     }
 
+    /// The nodes the edges come from, in the order of the edges.
+    pub fn sources(&self) -> &[usize] {
+        &self.src
+    }
+
+    /// The nodes the edges go to.
+    pub fn targets(&self) -> &[usize] {
+        &self.dst
+    }
+
+    /// The graph as a sparse matrix on `g`, with an entry at `(target,
+    /// source)` for each edge: its product with the features of the nodes
+    /// ([`pattern_sum`](Engine::pattern_sum)) adds up, for each node, those
+    /// of the nodes with an edge to it, without room for each edge.
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::InvalidParameter`] for more than 2³¹ nodes or edges.
+    pub fn adjacency(&self, g: &mut Engine) -> Result<Pattern> {
+        let large = |_| bad("the graph is too large");
+        let pairs = self.dst.iter().zip(&self.src).map(|(&d, &s)| {
+            let d = u32::try_from(d).map_err(large)?;
+            Ok((d, u32::try_from(s).map_err(large)?))
+        });
+        g.pattern(self.nodes, self.nodes, &pairs.collect::<Result<Vec<_>>>()?)
+    }
+
     // What message passing is made of: node features `[nodes, …]` to the
     // edges, and edge features `[edges, …]` to the nodes they go to.
 
@@ -682,6 +710,11 @@ fn glorot<T: Float>(
     uniform(dims, (6.0 / (fan_in + fan_out) as f64).sqrt(), rng)
 }
 
+/// The same for the weights `[inp, out]` of a product.
+fn glorot_turned<T: Float>(inp: usize, out: usize, rng: &mut Rng) -> Result<Tensor<T>> {
+    uniform_turned([inp, out], (6.0 / (inp + out) as f64).sqrt(), rng)
+}
+
 fn node_features<T: Float>(tape: &Tape<T>, g: &Graph, x: Var, want: usize) -> Result<()> {
     match *tape.value(x)?.dims() {
         [n, f] if n == g.nodes && f == want => Ok(()),
@@ -713,7 +746,7 @@ impl GcnConv {
         check_dim("in must be at least 1", inp)?;
         check_dim("out must be at least 1", out)?;
         Ok(Self {
-            weight: tape.param(glorot(&[inp, out], inp, out, rng)?)?,
+            weight: tape.param(glorot_turned(inp, out, rng)?)?,
             bias: Some(tape.param(Tensor::zeros(&[out])?)?),
             inp,
         })
@@ -821,7 +854,7 @@ impl GatConv {
         check_dim("heads must be at least 1", heads)?;
         let nb = if concat { heads * out } else { out };
         Ok(Self {
-            weight: tape.param(glorot(&[inp, heads * out], inp, heads * out, rng)?)?,
+            weight: tape.param(glorot_turned(inp, heads * out, rng)?)?,
             att_src: tape.param(glorot(&[1, heads, out], heads, out, rng)?)?,
             att_dst: tape.param(glorot(&[1, heads, out], heads, out, rng)?)?,
             bias: Some(tape.param(Tensor::zeros(&[nb])?)?),

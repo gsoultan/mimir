@@ -17,6 +17,8 @@
 
 use super::{argmax, check_env, Env, Mlp, Policy};
 use crate::error::{Result, StatError};
+use crate::ml::saved::{Builder, Describe, Restore, Tables};
+use crate::model::Model;
 use crate::nn::optim::Optimizer;
 use crate::nn::Activation;
 use crate::random::Rng;
@@ -349,6 +351,45 @@ impl Ppo {
             }
         }
         Ok(())
+    }
+}
+
+/// A file's graph takes `input`, rows of observations. Its outputs are the
+/// actor's score of each action, `output`, whose softmax is `probabilities`,
+/// and the critic's `value`.
+impl Describe for Ppo {
+    fn describe(&self, b: &mut Builder) -> Result<()> {
+        b.own();
+        b.shape(format!(
+            r#"{{"Agent":"ppo","Widths":{:?},"Critic":{:?}}}"#,
+            self.actor.widths(),
+            self.critic.widths()
+        ));
+        let x = b.input(self.obs)?;
+        let y = self.actor.describe(&self.tape, b, "Actor", x)?;
+        b.classes(y)?;
+        let v = self.critic.describe(&self.tape, b, "Critic", x)?;
+        b.output("value", v)
+    }
+}
+
+impl Restore for Ppo {
+    fn restore(model: &Model) -> Result<Self> {
+        let t = Tables::of(model, "Actor.0.Weight")?;
+        let (widths, critic) = (t.sizes("Widths")?, t.sizes("Critic")?);
+        if critic.last() != Some(&1) || critic.first() != widths.first() {
+            return Err(crate::ml::saved::DAMAGED);
+        }
+        let mut tape = Tape::new();
+        let act = Activation::Tanh;
+        Ok(Self {
+            actor: Mlp::restore(&mut tape, &t, "Actor", &widths, act)?,
+            critic: Mlp::restore(&mut tape, &t, "Critic", &critic, act)?,
+            tape,
+            obs: widths.first().copied().unwrap_or(0),
+            actions: widths.last().copied().unwrap_or(0),
+            out: Vec::new(),
+        })
     }
 }
 

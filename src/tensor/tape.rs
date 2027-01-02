@@ -26,7 +26,8 @@ mod transform;
 
 pub use conv::{Conv1d, Conv3d};
 pub use record::Recorded;
-pub use transform::{CheckpointFn, ScanFn};
+pub(crate) use record::{Aim, Fixed, Norm};
+pub use transform::{CheckpointFn, GradientFn, ScanFn};
 
 use std::sync::Arc;
 
@@ -271,7 +272,8 @@ enum Op<T: Float> {
         gamma: usize,
         beta: usize,
         /// Offset of the per-channel means and inverse deviations in
-        /// `consts`.
+        /// `consts`, followed by `eps` and the share of a batch in running
+        /// averages.
         at: usize,
         train: bool,
     },
@@ -409,6 +411,8 @@ pub struct Tape<T: Float = f32> {
     wide: Vec<T::Wide>,
     /// Scratch for the Fourier transforms.
     waves: Vec<f64>,
+    /// The masks of dropout, each with the share of values it drops.
+    masks: Vec<(usize, f64)>,
     /// Values collected by `vmap` and `scan`.
     batch: Vec<Var>,
     /// The tape checkpointed functions run on.
@@ -844,6 +848,7 @@ impl<T: Float> Tape<T> {
             store: Vec::new(),
             wide: Vec::new(),
             waves: Vec::new(),
+            masks: Vec::new(),
             batch: Vec::new(),
             sub: None,
             budget: usize::MAX,
@@ -1039,6 +1044,13 @@ impl<T: Float> Tape<T> {
         Ok(self.push(shape, buf, Op::Leaf, false))
     }
 
+    /// `a` times `mask`, which drops a share `p` of the values and makes up
+    /// for it: where the steps are taken elsewhere, each draws another.
+    pub(crate) fn dropped(&mut self, a: Var, mask: Var, p: f64) -> Result<Var> {
+        self.masks.push((mask.0, p));
+        self.mul(a, mask)
+    }
+
     /// A leaf that is not a parameter (dropped by `reset`), with or
     /// without a gradient.
     pub fn leaf(&mut self, t: Tensor<T>, requires_grad: bool) -> Var {
@@ -1197,6 +1209,7 @@ impl<T: Float> Tape<T> {
         self.frozen.clear();
         self.consts.clear();
         self.store.clear();
+        self.masks.clear();
         if self.budget != usize::MAX {
             self.held = self.count();
         }
@@ -1919,6 +1932,19 @@ impl<T: Float> Tape<T> {
         fixed: Option<(&[f64], &[f64])>,
         batch: &mut [f64],
     ) -> Result<Var> {
+        self.batch_norm_of(x, [gamma, beta], [eps, 0.1], fixed, batch)
+    }
+
+    /// The same, where a batch counts for a share `momentum` of running
+    /// averages, for those that take the steps of this tape elsewhere.
+    pub(crate) fn batch_norm_of(
+        &mut self,
+        x: Var,
+        [gamma, beta]: [Var; 2],
+        [eps, momentum]: [f64; 2],
+        fixed: Option<(&[f64], &[f64])>,
+        batch: &mut [f64],
+    ) -> Result<Var> {
         let s = self.shape_of(x)?;
         let (n, c) = match *s.dims() {
             [n, c, ..] => (n, c),
@@ -1948,6 +1974,7 @@ impl<T: Float> Tape<T> {
         }
         let at = self.consts.len();
         self.consts.resize(at + 2 * c, T::ZERO);
+        self.consts.extend([eps, momentum].map(T::from_f64));
         {
             let xd = self.nodes[x.0].value.data();
             let stats = &mut self.consts[at..at + 2 * c];

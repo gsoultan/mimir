@@ -18,6 +18,8 @@
 
 use super::{argmax, check_env, Env, Mlp, Policy};
 use crate::error::{Result, StatError};
+use crate::ml::saved::{Builder, Describe, Restore, Tables};
+use crate::model::Model;
 use crate::nn::optim::Optimizer;
 use crate::nn::{loss, Activation};
 use crate::random::Rng;
@@ -147,6 +149,37 @@ impl Dqn {
     /// Actions.
     pub fn actions(&self) -> usize {
         self.actions
+    }
+}
+
+/// A file's graph takes `input`, rows of observations, and its output is the
+/// value of each action, `[rows, actions]`.
+impl Describe for Dqn {
+    fn describe(&self, b: &mut Builder) -> Result<()> {
+        b.own();
+        b.shape(format!(
+            r#"{{"Agent":"dqn","Widths":{:?}}}"#,
+            self.net.widths()
+        ));
+        let x = b.input(self.obs)?;
+        let y = self.net.describe(&self.tape, b, "Values", x)?;
+        b.output("output", y)
+    }
+}
+
+impl Restore for Dqn {
+    fn restore(model: &Model) -> Result<Self> {
+        let t = Tables::of(model, "Values.0.Weight")?;
+        let widths = t.sizes("Widths")?;
+        let mut tape = Tape::new();
+        let net = Mlp::restore(&mut tape, &t, "Values", &widths, Activation::Relu)?;
+        Ok(Self {
+            tape,
+            net,
+            obs: widths.first().copied().unwrap_or(0),
+            actions: widths.last().copied().unwrap_or(0),
+            out: Vec::new(),
+        })
     }
 }
 

@@ -19,10 +19,14 @@
 use super::{check_env, Env, Policy};
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
+use crate::map::Map;
+use crate::ml::saved::{Builder, Describe, Restore, Tables, DAMAGED};
+use crate::ml::Export;
 use crate::ml::{
     FittedGradientBoostingClassifier, FittedGradientBoostingRegressor, GradientBoostingClassifier,
     GradientBoostingRegressor, Predict, PredictProba,
 };
+use crate::model::Model;
 use crate::random::Rng;
 use crate::watch::Steps;
 
@@ -676,6 +680,60 @@ impl Q {
         est.low = vals[DRAWS / 20];
         est.high = vals[DRAWS - 1 - DRAWS / 20];
         Ok(est)
+    }
+}
+
+/// A file holds the trees of both models for [`Restore`], and no graph to run:
+/// its `output` is its input.
+impl Describe for Q {
+    fn describe(&self, b: &mut Builder) -> Result<()> {
+        b.own();
+        b.shape(format!(
+            r#"{{"Agent":"fitted q","Features":{},"Actions":{},"Support":{},"Gamma":{}}}"#,
+            self.features, self.actions, self.support, self.gamma
+        ));
+        b.keep("Share", &[self.actions], self.shares.iter().copied());
+        b.keep_bytes("Values", self.values.to_mim()?);
+        if let Some(behavior) = &self.behavior {
+            b.keep_bytes("Behavior", behavior.to_mim()?);
+        }
+        let x = b.input(self.features)?;
+        b.output("output", x)
+    }
+}
+
+impl Restore for Q {
+    fn restore(model: &Model) -> Result<Self> {
+        let t = Tables::of(model, "Values")?;
+        let (features, actions) = (t.size("Features")?, t.size("Actions")?);
+        let within = |name| Model::from_map(Map::from_bytes(t.bytes(name)?)?);
+        let values = FittedGradientBoostingRegressor::restore(&within("Values")?)?;
+        let behavior = match t.len("Behavior") {
+            Some(_) => Some(FittedGradientBoostingClassifier::restore(&within(
+                "Behavior",
+            )?)?),
+            None => None,
+        };
+        let of = behavior.as_ref().map_or(features, |b| b.n_features());
+        let classes = behavior.as_ref().map_or(1, PredictProba::n_classes);
+        if features.checked_add(actions) != Some(values.n_features())
+            || of != features
+            || classes > actions
+        {
+            return Err(DAMAGED);
+        }
+        let number = |key| t.number(key).filter(|v| *v >= 0.0).ok_or(DAMAGED);
+        Ok(Self {
+            values,
+            behavior,
+            features,
+            actions,
+            support: number("Support")?,
+            gamma: number("Gamma")?,
+            shares: t.floats("Share", actions)?,
+            row: Vec::new(),
+            out: Vec::new(),
+        })
     }
 }
 

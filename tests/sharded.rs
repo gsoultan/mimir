@@ -19,7 +19,8 @@ use mimir::engine::{Mesh, Spec};
 use mimir::model::{Feed, Recorded};
 use mimir::nn::optim::Optimizer;
 use mimir::nn::{
-    Activation, DecoderBlock, Embedding, Linear, Mlp, Module, RotaryEmbedding, TransformerBlock,
+    Activation, BatchNorm, Conv2dLayer, DecoderBlock, Embedding, LayerState, Linear, Mlp, Module,
+    RotaryEmbedding, TransformerBlock,
 };
 use mimir::random::Rng;
 use mimir::tensor::{Tape, Var};
@@ -383,5 +384,141 @@ fn what_does_not_fit_is_refused_and_changes_nothing() -> Done {
     let mut other = Tape::new();
     Linear::new(&mut other, 3, 3, &mut Rng::seed_from_u64(1))?;
     assert!(all.give_back(&mut other, &mut b).is_err());
+    Ok(())
+}
+
+/// Two normalized layers over a batch, its loss, and the input and target.
+struct Normed(Vec<Box<dyn Module<f32>>>);
+
+impl Normed {
+    fn new(tape: &mut Tape<f32>) -> mimir::Result<Self> {
+        let rng = &mut Rng::seed_from_u64(11);
+        let mut plain = BatchNorm::new_1d(tape, 5)?.eps(1e-3).plain(tape)?;
+        plain.set_momentum(0.3);
+        Ok(Self(vec![
+            Box::new(Conv2dLayer::new(tape, 2, 6, 3, rng)?),
+            Box::new(BatchNorm::new_2d(tape, 6)?),
+            Box::new(Activation::Relu),
+            Box::new(Flat),
+            Box::new(Linear::new(tape, 54, 5, rng)?),
+            Box::new(plain),
+        ]))
+    }
+
+    fn loss(&mut self, tape: &mut Tape<f32>, x: &[f32], y: &[f32]) -> mimir::Result<[Var; 3]> {
+        let (first, y) = (
+            tape.input_slice(&[8, 2, 5, 5], x)?,
+            tape.input_slice(&[8, 5], y)?,
+        );
+        let mut h = first;
+        for l in &mut self.0 {
+            h = l.forward(tape, h)?;
+        }
+        Ok([mimir::nn::loss::mse(tape, h, y)?, first, y])
+    }
+
+    fn averages(&mut self) -> Vec<f64> {
+        let mut all = Vec::new();
+        for l in &mut self.0 {
+            l.states(&mut |s| {
+                if let LayerState::BatchNorm(b) = s {
+                    all.extend_from_slice(b.running().0);
+                    all.extend_from_slice(b.running().1);
+                }
+            });
+        }
+        all
+    }
+}
+
+struct Flat;
+
+impl Module<f32> for Flat {
+    fn forward(&mut self, tape: &mut Tape<f32>, x: Var) -> mimir::Result<Var> {
+        let (n, all) = (tape.value(x)?.dims()[0], tape.value(x)?.data().len());
+        tape.reshape(x, &[n, all / n])
+    }
+}
+
+impl Module<f32> for Normed {
+    fn forward(&mut self, _: &mut Tape<f32>, x: Var) -> mimir::Result<Var> {
+        Ok(x)
+    }
+    fn states(&mut self, f: &mut dyn FnMut(LayerState<'_>)) {
+        self.0.iter_mut().for_each(|l| l.states(f));
+    }
+}
+
+#[test]
+fn batch_normalization_learns_from_the_whole_batch() -> Done {
+    let opt = Optimizer::sgd(0.05).momentum(0.9);
+    let draw = |seed: u64, n: usize| -> Vec<f32> {
+        let mut r = Rng::seed_from_u64(seed);
+        (0..n)
+            .map(|i| r.standard_normal() as f32 + (i % 7) as f32)
+            .collect()
+    };
+    let run = |devices: Option<usize>| -> mimir::Result<(Vec<f64>, Vec<f64>, Tape<f32>)> {
+        let (mut tape, mut opt) = (Tape::new(), opt.clone());
+        let mut net = Normed::new(&mut tape)?;
+        let mut losses = Vec::new();
+        let Some(n) = devices else {
+            for s in 0..6 {
+                tape.reset();
+                let [l, ..] = net.loss(&mut tape, &draw(s, 400), &draw(s + 50, 40))?;
+                tape.zero_grad();
+                tape.backward(l)?;
+                opt.step(&mut tape)?;
+                losses.push(f64::from(tape.value(l)?.data()[0]));
+            }
+            tape.reset();
+            return Ok((losses, net.averages(), tape));
+        };
+        let was = net.averages();
+        let [l, x, y] = net.loss(&mut tape, &[0.5; 400], &[0.0; 40])?;
+        // That run moved the averages; the steps start from the first ones.
+        let mut at = 0;
+        net.states(&mut |s| {
+            if let LayerState::BatchNorm(b) = s {
+                let (mean, var) = b.running_mut();
+                for r in mean.iter_mut().chain(var) {
+                    *r = was[at];
+                    at += 1;
+                }
+            }
+        });
+        let rec = Recorded::new().input("x", x).input("y", y);
+        let rec = rec.output("loss", l);
+        // A file of the network for others can not learn.
+        assert!(matches!(rec.to_mim(&tape), Err(StatError::Unsupported(_))));
+        let mesh = Mesh::new(&[n], &["data"])?;
+        let mut all = Sharded::new(mesh, &tape, &rec, &opt, &Layouts::new())?;
+        for s in 0..6 {
+            losses.push(all.step(&[
+                ("x", Feed::Floats(&draw(s, 400), &[8, 2, 5, 5])),
+                ("y", Feed::Floats(&draw(s + 50, 40), &[8, 5])),
+            ])?);
+            if s == 2 {
+                all.give_back_states(&mut net);
+            }
+        }
+        all.give_back_states(&mut net);
+        let done = net.averages();
+        // Nothing new has happened since.
+        all.give_back_states(&mut net);
+        assert_eq!(done, net.averages());
+        tape.reset();
+        all.give_back(&mut tape, &mut opt)?;
+        Ok((losses, done, tape))
+    };
+    let (losses, averages, tape) = run(None)?;
+    for n in [1, 2, 4] {
+        let (l, a, t) = run(Some(n))?;
+        for (a, b) in losses.iter().zip(&l).chain(averages.iter().zip(&a)) {
+            assert!((a - b).abs() < 2e-4 * (1.0 + a.abs()), "{n}: {a} {b}");
+        }
+        let off = apart(&tape, &t)?;
+        assert!(off < 1e-3, "{n}: {off}");
+    }
     Ok(())
 }

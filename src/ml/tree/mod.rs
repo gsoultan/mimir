@@ -50,6 +50,7 @@ mod isolation;
 mod jumps;
 mod levels;
 mod linear;
+mod look;
 mod packed;
 mod pairs;
 mod quant;
@@ -116,6 +117,7 @@ pub use boost::{
     GradientBoostingRegressor, Loss,
 };
 pub use category::Category;
+pub(crate) use category::{check_tree_predict, check_tree_rows};
 pub use decision::{
     ClassCriterion, DecisionTreeClassifier, DecisionTreeRegressor, FittedDecisionTreeClassifier,
     FittedDecisionTreeRegressor, FittedRandomForestClassifier, FittedRandomForestRegressor,
@@ -124,6 +126,7 @@ pub use decision::{
 pub use group::Group;
 pub(crate) use group::Shared;
 pub use isolation::{FittedIsolationForest, IsolationForest};
+pub use look::{Categories, FittedTree, LinePart, Question, TreeNode};
 pub(crate) use walk::with_block;
 pub use xgboost::{load_xgboost, xgboost_params, XgboostConfig, XgboostEstimator, XgboostModel};
 pub(crate) use xgboost::{parse as json, Value as Json};

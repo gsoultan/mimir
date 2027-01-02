@@ -15,6 +15,7 @@
 //! Isolation forest anomaly detection.
 
 use super::grow::{Node, Tree};
+use super::look::FittedTree;
 use super::walk::each_leaf;
 use crate::error::{Result, StatError};
 use crate::linalg::Matrix;
@@ -287,6 +288,11 @@ impl FittedIsolationForest {
     /// The number of features the model was trained on.
     pub fn n_features(&self) -> usize {
         self.n_features
+    }
+
+    /// The trees, to look at. A leaf's value is the length of the path to it.
+    pub fn trees(&self) -> impl ExactSizeIterator<Item = FittedTree<'_>> + '_ {
+        self.trees.iter().map(FittedTree::of)
     }
 
     /// The threshold on [`score_samples_into`](Self::score_samples_into)

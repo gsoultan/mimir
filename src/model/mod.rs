@@ -42,6 +42,7 @@
 //! integers do not fit is refused, and arithmetic on them wraps at 32 bits.
 //! Results of narrower integers wrap at their own width.
 
+mod adapter;
 mod import;
 mod load;
 pub(crate) mod parts;
@@ -50,6 +51,7 @@ mod stdlib;
 pub(crate) mod weights;
 
 pub use crate::tensor::Recorded;
+pub use adapter::{Adapted, Adapter};
 pub use import::{import, import_maps, ImportOptions};
 pub use run::{Feed, Session};
 pub use weights::Weights;
@@ -107,7 +109,9 @@ pub struct ValueInfo {
 #[derive(Debug)]
 struct Inner {
     map: Map,
-    program: Option<Program>,
+    program: Option<Arc<Program>>,
+    /// The adapter's pairs, if the model has one.
+    pairs: Vec<adapter::Pair>,
 }
 
 /// The graph and weights of a `.mim` file. A clone is the same model.
@@ -140,10 +144,14 @@ impl Model {
             None => None,
             Some(_) => {
                 let g = f.graph().map_err(file_error)?;
-                Some(Program::new(&map, &f, &g)?)
+                Some(Arc::new(Program::new(&map, &f, &g)?))
             }
         };
-        Ok(Self(Arc::new(Inner { map, program })))
+        Ok(Self(Arc::new(Inner {
+            map,
+            program,
+            pairs: Vec::new(),
+        })))
     }
 
     /// The inputs a run takes, in the order of the graph.

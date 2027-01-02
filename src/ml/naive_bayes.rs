@@ -60,6 +60,27 @@ trait JointLogLikelihood: Sync {
     fn classes(&self) -> usize;
     /// `ln P(c) + ln P(row | c)` for every class, into `out`.
     fn joint(&self, row: &[f64], out: &mut [f64]);
+    /// The same by the features that aren't NaN.
+    fn present(&self, row: &[f64], out: &mut [f64]);
+    /// Whether rows may have missing values.
+    fn missing(&self) -> bool;
+
+    fn any(&self, row: &[f64], out: &mut [f64]) {
+        if self.missing() && row.iter().any(|v| v.is_nan()) {
+            self.present(row, out);
+        } else {
+            self.joint(row, out);
+        }
+    }
+
+    fn check(&self, x: &Matrix) -> Result<()> {
+        if self.missing() {
+            check_len(self.features(), x.cols())?;
+            no_infinite(x)
+        } else {
+            check_predict(x, self.features())
+        }
+    }
 }
 
 /// Rows of which some values are missing.
@@ -68,74 +89,51 @@ pub(super) trait Gaps {
     fn with_gaps(&self, row: &[f64], out: &mut [f64]);
 }
 
-/// The sum over the present values of what `of` says of each.
-fn present(row: &[f64], of: impl Fn(usize, f64) -> f64) -> f64 {
+impl<M: JointLogLikelihood> Gaps for M {
+    fn with_gaps(&self, row: &[f64], out: &mut [f64]) {
+        self.present(row, out);
+        softmax_in_place(out);
+    }
+}
+
+fn no_infinite(x: &Matrix) -> Result<()> {
+    if x.as_slice().iter().any(|v| v.is_infinite()) {
+        return Err(StatError::InvalidParameter("values must not be infinite"));
+    }
+    Ok(())
+}
+
+/// Checks the rows to learn from, of which some values may be missing.
+fn check_rows(x: &Matrix, missing: bool) -> Result<()> {
+    if !missing {
+        return check_train(x);
+    }
+    if x.rows() == 0 || x.cols() == 0 {
+        return Err(StatError::EmptyInput);
+    }
+    no_infinite(x)
+}
+
+/// `start` and the sum over the present values of what `of` says of each.
+fn sum_present(start: f64, row: &[f64], of: impl Fn(usize, f64) -> f64) -> f64 {
     let there = row.iter().enumerate().filter(|(_, v)| !v.is_nan());
-    there.map(|(j, &v)| of(j, v)).sum()
-}
-
-/// Probabilities from log-likelihoods, some of which may be no number.
-fn settle(out: &mut [f64]) {
-    for o in out.iter_mut().filter(|o| o.is_nan()) {
-        *o = f64::NEG_INFINITY;
-    }
-    softmax_in_place(out);
-}
-
-impl Gaps for FittedGaussianNb {
-    fn with_gaps(&self, row: &[f64], out: &mut [f64]) {
-        for (c, o) in out.iter_mut().enumerate() {
-            let (mean, half) = (self.means.row(c), self.half_precision.row(c));
-            let of = |j: usize, v: f64| {
-                let off = v - mean[j];
-                0.5 * (half[j] / std::f64::consts::PI).ln() - half[j] * off * off
-            };
-            *o = self.log_prior[c] + present(row, of);
-        }
-        settle(out);
-    }
-}
-
-impl Gaps for FittedMultinomialNb {
-    fn with_gaps(&self, row: &[f64], out: &mut [f64]) {
-        for (c, o) in out.iter_mut().enumerate() {
-            let p = self.feature_log_prob.row(c);
-            let of = |j: usize, v: f64| if v == 0.0 { 0.0 } else { v * p[j] };
-            *o = self.log_prior[c] + present(row, of);
-        }
-        settle(out);
-    }
-}
-
-impl Gaps for FittedBernoulliNb {
-    fn with_gaps(&self, row: &[f64], out: &mut [f64]) {
-        for (c, o) in out.iter_mut().enumerate() {
-            let (p, q) = (self.feature_log_prob.row(c), self.feature_log_neg.row(c));
-            let of = |j: usize, v: f64| {
-                let b = binary(v, self.threshold);
-                if b == 1.0 {
-                    p[j]
-                } else if b == 0.0 {
-                    q[j]
-                } else {
-                    b * p[j] + (1.0 - b) * q[j]
-                }
-            };
-            *o = self.log_prior[c] + present(row, of);
-        }
-        settle(out);
+    let sum = start + there.map(|(j, &v)| of(j, v)).sum::<f64>();
+    if sum.is_nan() {
+        f64::NEG_INFINITY
+    } else {
+        sum
     }
 }
 
 fn predict_joint<M: JointLogLikelihood>(m: &M, x: &Matrix, out: &mut [usize]) -> Result<()> {
-    check_predict(x, m.features())?;
+    m.check(x)?;
     check_len(x.rows(), out.len())?;
     let k = m.classes();
     let failed = std::sync::atomic::AtomicBool::new(false);
     par::rows(out, 1, k * m.features(), |first, block| {
         let done = with_scratch(k, 0.0, |scratch| {
             for (j, o) in block.iter_mut().enumerate() {
-                m.joint(x.row(first + j), scratch);
+                m.any(x.row(first + j), scratch);
                 *o = argmax(scratch);
             }
         });
@@ -149,14 +147,22 @@ fn predict_joint<M: JointLogLikelihood>(m: &M, x: &Matrix, out: &mut [usize]) ->
     Ok(())
 }
 
-fn proba_joint<M: JointLogLikelihood>(m: &M, x: &Matrix, out: &mut Matrix) -> Result<()> {
-    check_predict(x, m.features())?;
+/// The joint log-likelihoods, or the probabilities that they give.
+fn proba_joint<M: JointLogLikelihood>(
+    m: &M,
+    x: &Matrix,
+    out: &mut Matrix,
+    shares: bool,
+) -> Result<()> {
+    m.check(x)?;
     check_out(out, x.rows(), m.classes())?;
     let k = m.classes();
     par::rows(out.as_mut_slice(), k, k * m.features(), |first, block| {
         for (j, row) in block.chunks_exact_mut(k).enumerate() {
-            m.joint(x.row(first + j), row);
-            softmax_in_place(row);
+            m.any(x.row(first + j), row);
+            if shares {
+                softmax_in_place(row);
+            }
         }
     });
     Ok(())
@@ -164,6 +170,30 @@ fn proba_joint<M: JointLogLikelihood>(m: &M, x: &Matrix, out: &mut Matrix) -> Re
 
 macro_rules! impl_predict {
     ($t:ty) => {
+        impl $t {
+            /// Writes `ln P(c) + ln P(row | c)` of each row and class into
+            /// `out`, `x.rows()` by the classes. Never allocates.
+            ///
+            /// # Errors
+            ///
+            /// As [`PredictProba::predict_proba_into`].
+            pub fn joint_log_likelihood_into(&self, x: &Matrix, out: &mut Matrix) -> Result<()> {
+                proba_joint(self, x, out, false)
+            }
+
+            /// As [`joint_log_likelihood_into`](Self::joint_log_likelihood_into),
+            /// in a new matrix.
+            ///
+            /// # Errors
+            ///
+            /// As [`PredictProba::predict_proba_into`].
+            pub fn joint_log_likelihood(&self, x: &Matrix) -> Result<Matrix> {
+                let mut out = Matrix::try_zeros(x.rows(), self.classes())?;
+                self.joint_log_likelihood_into(x, &mut out)?;
+                Ok(out)
+            }
+        }
+
         impl Predict for $t {
             type Output = usize;
             fn predict_into(&self, x: &Matrix, out: &mut [usize]) -> Result<()> {
@@ -175,7 +205,7 @@ macro_rules! impl_predict {
                 self.classes()
             }
             fn predict_proba_into(&self, x: &Matrix, out: &mut Matrix) -> Result<()> {
-                proba_joint(self, x, out)
+                proba_joint(self, x, out, true)
             }
         }
     };
@@ -202,6 +232,7 @@ pub struct GaussianNb {
     var_smoothing: Option<f64>,
     priors: Option<Vec<f64>>,
     n_classes: Option<usize>,
+    missing: bool,
 }
 
 impl GaussianNb {
@@ -231,6 +262,14 @@ impl GaussianNb {
         self
     }
 
+    /// Whether values may be missing, as NaN, in the rows to learn from and
+    /// to predict. They are left out: each feature speaks for a class by the
+    /// values that there are. Off by default, when NaN is an error.
+    pub fn missing(mut self, on: bool) -> Self {
+        self.missing = on;
+        self
+    }
+
     /// Fits the model in one pass (Welford's updates per class).
     pub fn fit(&self, x: &Matrix, y: &[usize]) -> Result<FittedGaussianNb> {
         let smoothing = self.var_smoothing.unwrap_or(1e-9);
@@ -239,49 +278,36 @@ impl GaussianNb {
                 "var_smoothing must be finite and >= 0",
             ));
         }
-        check_train(x)?;
+        check_rows(x, self.missing)?;
         check_len(x.rows(), y.len())?;
         let k = classes_of(y, self.n_classes)?;
         let d = x.cols();
         let (counts, log_prior) = class_counts(y, k, self.priors.as_deref())?;
         let mut means = Matrix::try_zeros(k, d)?;
         let mut m2 = Matrix::try_zeros(k, d)?;
-        let mut seen = try_vec(k, 0.0)?;
+        // How many values of each feature each class has.
+        let mut seen = Matrix::try_zeros(k, d)?;
         for (i, &c) in y.iter().enumerate() {
-            seen[c] += 1.0;
-            let n = seen[c];
             let (mean, sq) = (means.row_mut(c), m2.row_mut(c));
-            for ((m, s), v) in mean.iter_mut().zip(sq.iter_mut()).zip(x.row(i)) {
-                let delta = v - *m;
-                *m += delta / n;
-                *s += delta * (v - *m);
-            }
+            add_row(mean, sq, seen.row_mut(c), x.row(i));
         }
         // Largest variance of any feature over all rows (population form).
         let mut epsilon: f64 = 0.0;
         {
             let mut all_mean = try_vec(d, 0.0)?;
             let mut all_m2 = try_vec(d, 0.0)?;
+            let mut all_seen = try_vec(d, 0.0)?;
             for i in 0..x.rows() {
-                let n = (i + 1) as f64;
-                for ((m, s), v) in all_mean.iter_mut().zip(all_m2.iter_mut()).zip(x.row(i)) {
-                    let delta = v - *m;
-                    *m += delta / n;
-                    *s += delta * (v - *m);
-                }
+                add_row(&mut all_mean, &mut all_m2, &mut all_seen, x.row(i));
             }
-            let n = x.rows() as f64;
-            for s in &all_m2 {
-                epsilon = epsilon.max(s / n);
+            for (s, n) in all_m2.iter().zip(&all_seen) {
+                epsilon = epsilon.max(s / f64::max(*n, 1.0));
             }
             epsilon *= smoothing;
         }
         let mut variances = m2;
-        for c in 0..k {
-            let n = counts[c];
-            for v in variances.row_mut(c) {
-                *v = if n > 0.0 { *v / n + epsilon } else { 1.0 };
-            }
+        for (v, n) in (variances.as_mut_slice().iter_mut()).zip(seen.as_slice()) {
+            *v = if *n > 0.0 { *v / n + epsilon } else { 1.0 };
         }
         if variances.as_slice().iter().any(|v| !(*v > 0.0)) {
             return Err(StatError::InvalidParameter(
@@ -301,7 +327,23 @@ impl GaussianNb {
             log_prior,
             log_norm,
             half_precision,
+            missing: self.missing,
         })
+    }
+}
+
+/// Adds a row's values, where there are, to the means and the sums of squares
+/// around them.
+fn add_row(mean: &mut [f64], squares: &mut [f64], seen: &mut [f64], row: &[f64]) {
+    let to = mean.iter_mut().zip(squares).zip(seen);
+    for (((m, s), n), v) in to.zip(row) {
+        if v.is_nan() {
+            continue;
+        }
+        *n += 1.0;
+        let delta = v - *m;
+        *m += delta / *n;
+        *s += delta * (v - *m);
     }
 }
 
@@ -329,6 +371,7 @@ pub struct FittedGaussianNb {
     pub log_prior: Vec<f64>,
     log_norm: Vec<f64>,
     half_precision: Matrix,
+    missing: bool,
 }
 
 impl JointLogLikelihood for FittedGaussianNb {
@@ -337,6 +380,18 @@ impl JointLogLikelihood for FittedGaussianNb {
     }
     fn classes(&self) -> usize {
         self.means.rows()
+    }
+    fn missing(&self) -> bool {
+        self.missing
+    }
+    fn present(&self, row: &[f64], out: &mut [f64]) {
+        for (c, o) in out.iter_mut().enumerate() {
+            let (mean, half) = (self.means.row(c), self.half_precision.row(c));
+            *o = sum_present(self.log_prior[c], row, |j, v| {
+                let off = v - mean[j];
+                0.5 * (half[j] / std::f64::consts::PI).ln() - half[j] * off * off
+            });
+        }
     }
     #[inline]
     fn joint(&self, row: &[f64], out: &mut [f64]) {
@@ -365,6 +420,7 @@ pub struct MultinomialNb {
     alpha: Option<f64>,
     priors: Option<Vec<f64>>,
     n_classes: Option<usize>,
+    missing: bool,
 }
 
 impl MultinomialNb {
@@ -393,13 +449,21 @@ impl MultinomialNb {
         self
     }
 
+    /// Whether values may be missing, as NaN, in the rows to learn from and
+    /// to predict. They are left out: each feature speaks for a class by the
+    /// values that there are. Off by default, when NaN is an error.
+    pub fn missing(mut self, on: bool) -> Self {
+        self.missing = on;
+        self
+    }
+
     /// Fits the model in one pass.
     pub fn fit(&self, x: &Matrix, y: &[usize]) -> Result<FittedMultinomialNb> {
         let alpha = self.alpha.unwrap_or(1.0);
         if !(alpha >= 0.0 && alpha.is_finite()) {
             return Err(StatError::InvalidParameter("alpha must be finite and >= 0"));
         }
-        check_train(x)?;
+        check_rows(x, self.missing)?;
         check_len(x.rows(), y.len())?;
         if x.as_slice().iter().any(|v| *v < 0.0) {
             return Err(StatError::InvalidParameter(
@@ -412,7 +476,9 @@ impl MultinomialNb {
         let mut log_prob = Matrix::try_zeros(k, d)?;
         for (i, &c) in y.iter().enumerate() {
             for (s, v) in log_prob.row_mut(c).iter_mut().zip(x.row(i)) {
-                *s += v;
+                if !v.is_nan() {
+                    *s += v;
+                }
             }
         }
         for c in 0..k {
@@ -435,6 +501,7 @@ impl MultinomialNb {
             feature_log_prob: log_prob,
             class_counts: counts,
             log_prior,
+            missing: self.missing,
         })
     }
 }
@@ -448,6 +515,7 @@ pub struct FittedMultinomialNb {
     pub class_counts: Vec<f64>,
     /// Natural log of each class prior.
     pub log_prior: Vec<f64>,
+    missing: bool,
 }
 
 impl JointLogLikelihood for FittedMultinomialNb {
@@ -456,6 +524,16 @@ impl JointLogLikelihood for FittedMultinomialNb {
     }
     fn classes(&self) -> usize {
         self.feature_log_prob.rows()
+    }
+    fn missing(&self) -> bool {
+        self.missing
+    }
+    fn present(&self, row: &[f64], out: &mut [f64]) {
+        for (c, o) in out.iter_mut().enumerate() {
+            let p = self.feature_log_prob.row(c);
+            let of = |j: usize, v: f64| if v == 0.0 { 0.0 } else { v * p[j] };
+            *o = sum_present(self.log_prior[c], row, of);
+        }
     }
     #[inline]
     fn joint(&self, row: &[f64], out: &mut [f64]) {
@@ -482,6 +560,7 @@ pub struct BernoulliNb {
     binarize: Option<Option<f64>>,
     priors: Option<Vec<f64>>,
     n_classes: Option<usize>,
+    missing: bool,
 }
 
 impl BernoulliNb {
@@ -517,6 +596,14 @@ impl BernoulliNb {
         self
     }
 
+    /// Whether values may be missing, as NaN, in the rows to learn from and
+    /// to predict. They are left out: each feature speaks for a class by the
+    /// values that there are. Off by default, when NaN is an error.
+    pub fn missing(mut self, on: bool) -> Self {
+        self.missing = on;
+        self
+    }
+
     /// Fits the model in one pass.
     pub fn fit(&self, x: &Matrix, y: &[usize]) -> Result<FittedBernoulliNb> {
         let alpha = self.alpha.unwrap_or(1.0);
@@ -529,7 +616,7 @@ impl BernoulliNb {
                 "binarize threshold must be finite",
             ));
         }
-        check_train(x)?;
+        check_rows(x, self.missing)?;
         check_len(x.rows(), y.len())?;
         let k = classes_of(y, self.n_classes)?;
         let d = x.cols();
@@ -537,7 +624,9 @@ impl BernoulliNb {
         let mut ones = Matrix::try_zeros(k, d)?;
         for (i, &c) in y.iter().enumerate() {
             for (s, v) in ones.row_mut(c).iter_mut().zip(x.row(i)) {
-                *s += binary(*v, threshold);
+                if !v.is_nan() {
+                    *s += binary(*v, threshold);
+                }
             }
         }
         let mut log_p = ones.clone();
@@ -561,6 +650,7 @@ impl BernoulliNb {
             log_prior,
             threshold,
             base,
+            missing: self.missing,
         })
     }
 }
@@ -587,6 +677,7 @@ pub struct FittedBernoulliNb {
     threshold: Option<f64>,
     /// `ln P(c) + Σⱼ ln P(xⱼ = 0 | c)`: the score of an all-zero row.
     base: Vec<f64>,
+    missing: bool,
 }
 
 impl JointLogLikelihood for FittedBernoulliNb {
@@ -595,6 +686,24 @@ impl JointLogLikelihood for FittedBernoulliNb {
     }
     fn classes(&self) -> usize {
         self.feature_log_prob.rows()
+    }
+    fn missing(&self) -> bool {
+        self.missing
+    }
+    fn present(&self, row: &[f64], out: &mut [f64]) {
+        for (c, o) in out.iter_mut().enumerate() {
+            let (p, q) = (self.feature_log_prob.row(c), self.feature_log_neg.row(c));
+            *o = sum_present(self.log_prior[c], row, |j, v| {
+                let b = binary(v, self.threshold);
+                if b == 1.0 {
+                    p[j]
+                } else if b == 0.0 {
+                    q[j]
+                } else {
+                    b * p[j] + (1.0 - b) * q[j]
+                }
+            });
+        }
     }
     #[inline]
     fn joint(&self, row: &[f64], out: &mut [f64]) {
@@ -660,6 +769,8 @@ struct Kept<'a> {
     log_prior: Vec<f64>,
     /// 0 of Go mimir's files, which don't have them.
     class_counts: Vec<f64>,
+    /// Go mimir's models leave missing values out.
+    missing: bool,
 }
 
 fn read<'a>(model: &'a Model, kind: &str) -> Result<Kept<'a>> {
@@ -677,12 +788,32 @@ fn read<'a>(model: &'a Model, kind: &str) -> Result<Kept<'a>> {
         None => try_vec(k, 0.0)?,
     };
     Ok(Kept {
+        missing: t.len("Count").is_none() || t.is("Missing"),
         t,
         k,
         d,
         log_prior,
         class_counts,
     })
+}
+
+/// The rows with 0 for missing values, and 1 for the others, if some may be.
+fn held(b: &mut Builder, x: V, missing: bool) -> Result<(V, Option<V>)> {
+    if !missing {
+        return Ok((x, None));
+    }
+    let there = b.two(Opcode::CMPEQ, x, x)?;
+    let none = b.number(0.0, 2)?;
+    let x = b.choose(there, x, none)?;
+    Ok((x, Some(b.cast(there, mim::DType::F32)?)))
+}
+
+fn marked(missing: bool) -> &'static str {
+    if missing {
+        r#","Missing":true"#
+    } else {
+        ""
+    }
 }
 
 fn each<'a>(m: &'a Matrix, f: impl Fn(f64) -> f64 + 'a) -> impl Iterator<Item = f64> + 'a {
@@ -702,7 +833,7 @@ impl Describe for FittedGaussianNb {
             b,
             "gaussian",
             shape,
-            "",
+            marked(self.missing),
             &self.log_prior,
             &self.class_counts,
         )?;
@@ -713,9 +844,15 @@ impl Describe for FittedGaussianNb {
         let top = |h: f64| 0.5 * (h / std::f64::consts::PI).ln();
         b.keep("Const", &table, both.map(|(m, h)| top(*h) - m * m * h));
         let mean = b.floats("Mean", &table, each(&self.means, |v| v))?;
-        let tops = (0..k).map(|c| self.half_precision.row(c).iter().map(|&h| top(h)).sum());
-        let tops = b.floats("Top", &[1, k], tops.collect::<Vec<f64>>())?;
-        let y = saved::squares(b, x, mean, square, k)?;
+        let (x, there) = held(b, x, self.missing)?;
+        let tops = if let Some(there) = there {
+            let tops = b.floats("Top", &table, each(&self.half_precision, top))?;
+            b.product_turned(there, tops)?
+        } else {
+            let tops = (0..k).map(|c| self.half_precision.row(c).iter().map(|&h| top(h)).sum());
+            b.floats("Top", &[1, k], tops.collect::<Vec<f64>>())?
+        };
+        let y = saved::squares(b, (x, there), mean, square, k)?;
         let y = b.two(Opcode::ADD, y, tops)?;
         let y = b.two(Opcode::ADD, y, prior)?;
         b.classes(y)
@@ -731,6 +868,7 @@ impl Restore for FittedGaussianNb {
             d,
             log_prior,
             class_counts,
+            missing,
         } = read(model, "gaussian")?;
         let half = turned(t.matrix("Square", k, d)?, |v| -v);
         if half.as_slice().iter().any(|v| *v <= 0.0) {
@@ -758,6 +896,7 @@ impl Restore for FittedGaussianNb {
             log_prior,
             log_norm,
             half_precision,
+            missing,
         })
     }
 }
@@ -766,7 +905,9 @@ impl Describe for FittedMultinomialNb {
     fn describe(&self, b: &mut Builder) -> Result<()> {
         let shape @ (k, d) = self.feature_log_prob.shape();
         let counts = &self.class_counts;
-        let (x, prior) = start(b, "multinomial", shape, "", &self.log_prior, counts)?;
+        let more = marked(self.missing);
+        let (x, prior) = start(b, "multinomial", shape, more, &self.log_prior, counts)?;
+        let (x, _) = held(b, x, self.missing)?;
         let table = b.floats("Linear", &[k, d], each(&self.feature_log_prob, log))?;
         b.keep("Square", &[k, d], (0..k * d).map(|_| 0.0));
         b.keep("Const", &[k, d], (0..k * d).map(|_| 0.0));
@@ -785,11 +926,13 @@ impl Restore for FittedMultinomialNb {
             d,
             log_prior,
             class_counts,
+            missing,
         } = read(model, "multinomial")?;
         Ok(Self {
             feature_log_prob: turned(t.matrix("Linear", k, d)?, unlog),
             class_counts,
             log_prior,
+            missing,
         })
     }
 }
@@ -799,7 +942,11 @@ impl Describe for FittedBernoulliNb {
         let shape @ (k, d) = self.feature_log_prob.shape();
         // Features that are 0 or 1 already are above a half or not.
         let at = self.threshold.map_or(0.5, saved::below);
-        let more = format!(r#","Binarize":{at},"Raw":{}"#, self.threshold.is_none());
+        let more = format!(
+            r#","Binarize":{at},"Raw":{}{}"#,
+            self.threshold.is_none(),
+            marked(self.missing)
+        );
         let counts = &self.class_counts;
         let (x, prior) = start(b, "bernoulli", shape, &more, &self.log_prior, counts)?;
         let set = b.floats("One", &[k, d], each(&self.feature_log_prob, log))?;
@@ -807,6 +954,7 @@ impl Describe for FittedBernoulliNb {
         let both = each(&self.feature_log_prob, log).zip(each(&self.feature_log_neg, log));
         b.keep("Linear", &[k, d], both.map(|(p, q)| p - q));
         b.keep("Square", &[k, d], (0..k * d).map(|_| 0.0));
+        let (x, there) = held(b, x, self.missing)?;
         let x = if self.threshold.is_some() {
             let at = b.number(at, 2)?;
             let above = b.two(Opcode::CMPLT, at, x)?;
@@ -815,7 +963,11 @@ impl Describe for FittedBernoulliNb {
             x
         };
         let one = b.number(1.0, 2)?;
-        let rest = b.less(one, x)?;
+        let x = match there {
+            Some(there) => b.two(Opcode::MUL, x, there)?,
+            None => x,
+        };
+        let rest = b.less(there.unwrap_or(one), x)?;
         let y = b.product_turned(x, set)?;
         let z = b.product_turned(rest, not)?;
         let y = b.two(Opcode::ADD, y, z)?;
@@ -833,6 +985,7 @@ impl Restore for FittedBernoulliNb {
             d,
             log_prior,
             class_counts,
+            missing,
         } = read(model, "bernoulli")?;
         let not = t.matrix("Const", k, d)?;
         let set = if t.len("One").is_some() {
@@ -859,6 +1012,7 @@ impl Restore for FittedBernoulliNb {
             log_prior,
             threshold,
             base,
+            missing,
         })
     }
 }

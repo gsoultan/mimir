@@ -35,6 +35,7 @@ mod mem;
 #[cfg(target_os = "macos")]
 mod metal;
 mod nets;
+mod peer;
 mod pictures;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,7 @@ pub(crate) use nets::{
     Enter as NetEnter, Goal as NetGoal, Marks as NetMarks, Nets, Plan as NetPlan,
     Rates as NetRates, Ways as NetWays, KNOTS,
 };
+pub(super) use peer::Peers;
 #[cfg(test)]
 pub(crate) use pictures::{pupils, seers, twins};
 pub(crate) use pictures::{
@@ -119,6 +121,24 @@ trait Driver: Send + Sync {
         params: &[i32],
         errors: u64,
     ) -> Result<()>;
+    /// The same, but it may begin only at [`go`](Driver::go), or when something else
+    /// is asked for, to be one launch with others. A product may wait as well.
+    unsafe fn later(
+        &self,
+        kernel: u64,
+        groups: u32,
+        threads: usize,
+        bufs: &[u64],
+        params: &[i32],
+        errors: u64,
+    ) -> Result<()> {
+        // SAFETY: as the caller promises.
+        unsafe { self.launch(kernel, groups, threads, bufs, params, errors) }
+    }
+    /// Launches what waits.
+    fn go(&self) -> Result<()> {
+        Ok(())
+    }
     /// How many processors it has that multiply small matrices of 16 bits, as
     /// NVIDIA's have since Ampere.
     fn cores(&self) -> usize {
@@ -133,12 +153,41 @@ trait Driver: Send + Sync {
     fn library(&self, g: &Gemm) -> bool;
     /// Computes `g` into the first of `bufs`.
     unsafe fn product(&self, g: &Gemm, bufs: [u64; 3]) -> Result<()>;
+    /// What another device needs to copy from this one, if their drivers can.
+    fn beside(&self) -> Option<Beside> {
+        None
+    }
+    /// Marks the end of what it was asked to do so far.
+    fn mark(&self) -> Result<()> {
+        Err(ALONE)
+    }
+    /// What it is asked to do from now on waits for the mark of `other`.
+    unsafe fn follow(&self, _other: Beside) -> Result<()> {
+        Err(ALONE)
+    }
+    /// Copies so many bytes from an address of `other` to one of its own, in
+    /// its own order.
+    unsafe fn pull(&self, _to: u64, _other: Beside, _from: u64, _bytes: usize) -> Result<()> {
+        Err(ALONE)
+    }
     /// Where its time went since this was last asked, if it has a clock.
     fn clock(&self) -> Option<String> {
         None
     }
 }
 
+/// A device as another of its kind sees it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Beside {
+    /// Whether it is one of HIP's.
+    hip: bool,
+    /// Its context, or its number for HIP.
+    owner: u64,
+    /// The event that [`Driver::mark`] records.
+    event: u64,
+}
+
+const ALONE: StatError = StatError::Unsupported("copies between two such devices");
 const SHORT: StatError = StatError::InvalidParameter("kernel input missing");
 
 type Opened = Vec<(Device, Arc<dyn Driver>)>;
@@ -225,6 +274,12 @@ pub fn devices() -> Vec<Device> {
     all
 }
 
+/// Every GPU this system has: CUDA's first, then ROCm's, then Metal's.
+#[must_use]
+pub fn gpus() -> Vec<Device> {
+    devices().split_off(1)
+}
+
 /// The backend for the default device.
 pub(super) fn default() -> Back {
     match &*DEFAULT.read().unwrap_or_else(PoisonError::into_inner) {
@@ -309,6 +364,8 @@ pub(super) struct Gpu {
     /// The word where kernels report errors, once there are kernels.
     errors: OnceLock<Mem>,
     state: Mutex<State>,
+    /// What folds the parts of a tensor that other devices hold.
+    folds: Mutex<peer::Folds>,
 }
 
 impl Gpu {
@@ -318,6 +375,7 @@ impl Gpu {
             dev,
             errors: OnceLock::new(),
             state: Mutex::default(),
+            folds: Mutex::default(),
         }))
     }
 
@@ -534,7 +592,7 @@ impl Backend for Gpu {
                         if *groups > 0 {
                             state.pending |= *fails;
                             let (dev, errors) = (&*self.dev, self.errors()?);
-                            mem::launch(dev, *kernel, *groups, &state.ptrs, params, errors)?;
+                            mem::launch_later(dev, *kernel, *groups, &state.ptrs, params, errors)?;
                         }
                     }
                     Run::Product(g, _) => {
@@ -568,6 +626,7 @@ impl Backend for Gpu {
     }
 
     fn settle(&self) -> Result<()> {
+        self.dev.go()?;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if !std::mem::take(&mut state.pending) {
             return Ok(());

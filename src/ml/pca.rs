@@ -192,6 +192,18 @@ impl FittedPca {
         &self.components
     }
 
+    /// The columns by how much they weigh in component `c`, the most first;
+    /// none if there is no such component.
+    pub fn ranked(&self, c: usize) -> Vec<usize> {
+        if c >= self.components.rows() {
+            return Vec::new();
+        }
+        let row = self.components.row(c);
+        let mut out: Vec<usize> = (0..row.len()).collect();
+        out.sort_by(|&a, &b| row[b].abs().total_cmp(&row[a].abs()));
+        out
+    }
+
     /// The column means removed before projecting.
     pub fn mean(&self) -> &[f64] {
         &self.mean

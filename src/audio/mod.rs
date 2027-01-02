@@ -40,7 +40,7 @@ mod whisper;
 
 pub use fft::{Complex, Fft, RealFft};
 pub use teach::{teach_whisper, Recording, WhisperTeaching, MIN_RECORDINGS};
-pub use whisper::{Segment, Speech, Transcript, Whisper, WhisperConfig};
+pub use whisper::{whisper_mel_filters, Segment, Speech, Transcript, Whisper, WhisperConfig};
 
 use std::cell::RefCell;
 

@@ -15,7 +15,7 @@
 //! Multi-head attention and the transformer encoder block (PyTorch's
 //! `MultiheadAttention` and `TransformerEncoderLayer`, batch first).
 
-use super::{Activation, Dropout, LayerNorm, Linear, Module};
+use super::{projections, Activation, Dropout, LayerNorm, Linear, Module};
 use crate::error::{Result, StatError};
 use crate::random::Rng;
 use crate::tensor::{Float, Shape, Tape, Var, MAX_DIMS};
@@ -253,6 +253,23 @@ impl MultiheadAttention {
                 "embed must be a positive multiple of heads",
             ));
         }
+        if rng.seeded() {
+            let bound = (6.0 / (4 * embed) as f64).sqrt();
+            let [q, k, v] = projections(tape, embed, [embed; 3], bound, Some(0.0), rng)?;
+            let out = Linear::new(tape, embed, embed, rng)?;
+            if let Some(b) = out.bias {
+                tape.param_mut(b)?.0.fill(T::ZERO);
+            }
+            return Ok(Self {
+                q,
+                k,
+                v,
+                out,
+                embed,
+                heads,
+                causal: false,
+            });
+        }
         Ok(Self {
             q: Linear::new(tape, embed, embed, rng)?,
             k: Linear::new(tape, embed, embed, rng)?,
@@ -449,7 +466,7 @@ impl TransformerBlock {
         ff: usize,
         rng: &mut Rng,
     ) -> Result<Self> {
-        Ok(Self {
+        let new = Self {
             attn: MultiheadAttention::new(tape, embed, heads, rng)?,
             norm1: LayerNorm::new(tape, embed)?,
             norm2: LayerNorm::new(tape, embed)?,
@@ -458,7 +475,12 @@ impl TransformerBlock {
             act: Activation::Relu,
             norm_first: false,
             dropout: None,
-        })
+        };
+        // The layer of Go mimir has three dropouts, each with a seed.
+        for _ in 0..3 {
+            let _ = rng.next_seed();
+        }
+        Ok(new)
     }
 
     /// Normalizes before each sub-layer (pre-norm, as GPT-2 and most

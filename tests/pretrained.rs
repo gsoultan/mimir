@@ -18,6 +18,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use mimir::llm::{LoraConfig, Pretrained, Sampler};
+use mimir::model::{Feed, Model};
 use mimir::nn::optim::Optimizer;
 use mimir::tensor::QType;
 use std::path::PathBuf;
@@ -372,4 +373,67 @@ fn wrong_uses_are_errors() {
     assert!(m.save_adapter("/nonexistent/x", "", "").is_err());
     assert!(m.load_adapter(path("llama-exact.mim")).is_err());
     assert!(Pretrained::open(path("oracle.mim")).is_err());
+}
+
+/// The graph of a file with an adapter on it answers as the model with the
+/// same pairs.
+#[test]
+fn a_graph_takes_an_adapter() {
+    let base = "0123456789abcdef".repeat(4);
+    let prompt: Vec<u32> = vec![1, 50, 60, 70, 80];
+    for family in FAMILIES {
+        let mut m = open(family);
+        let mut targets = [false; 7];
+        (targets[0], targets[2], targets[6]) = (true, true, true);
+        m.add_lora(LoraConfig {
+            rank: 2,
+            alpha: 3.0,
+            targets,
+            seed: 5,
+        })
+        .unwrap();
+        let params: Vec<_> = m.adapters().params().collect();
+        for (i, &p) in params.iter().enumerate() {
+            let (v, _) = m.adapters_mut().param_mut(p).unwrap();
+            for (j, v) in v.iter_mut().enumerate() {
+                *v += 0.3 * ((i * 7 + j) as f32).sin();
+            }
+        }
+        let file = std::env::temp_dir().join(format!("mimir-{family}-graph-adapter.mim"));
+        m.save_adapter(&file, &base, "a test").unwrap();
+        let mut n = open(family);
+        n.load_adapter(&file).unwrap();
+        n.start(16).unwrap();
+        let want = n.feed(&prompt).unwrap().to_vec();
+
+        let plain = Model::open(path(&format!("{family}-exact.mim"))).unwrap();
+        let pairs = Model::open(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let info = pairs.adapter().unwrap();
+        assert_eq!((info.alpha(), info.base()), (3.0, Some(base.as_str())));
+        assert_eq!(info.weights().count(), params.len() / 2);
+        assert!(plain.with_adapter(&pairs, &"0".repeat(64)).is_err());
+        assert!(plain.with_adapter(&plain, "").is_err() && plain.adapter().is_err());
+        let with = plain.with_adapter(&pairs, &base).unwrap();
+        assert!(with.with_adapter(&pairs, "").is_err());
+
+        let ids: Vec<i32> = prompt.iter().map(|&t| t.cast_signed()).collect();
+        let places: Vec<i32> = (0..5).collect();
+        let last = |m: &Model| {
+            let mut s = m.session().unwrap();
+            s.run(&[
+                ("tokens", Feed::Ints(&ids, &[1, 5])),
+                ("positions", Feed::Ints(&places, &[1, 5])),
+            ])
+            .unwrap();
+            let all = s.floats("logits").unwrap();
+            all[all.len() - want.len()..].to_vec()
+        };
+        let size = want.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        // Both round what they multiply with weights of a few bits, each its way.
+        let d = worst(&last(&with), &want);
+        assert!(d <= 0.05 * size, "{family}: {d} of {size}");
+        // The pairs do something, and only to the model that has them.
+        assert!(worst(&last(&plain), &want) > 4.0 * d, "{family}");
+    }
 }

@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 const SHORT: StatError = StatError::InvalidParameter("kernel input missing");
-const FULL: StatError = StatError::InvalidParameter("out of memory");
+const FULL: StatError = StatError::MemoryBudget;
 
 /// Words of a device's memory.
 pub(in crate::engine) struct Mem {
@@ -139,6 +139,29 @@ impl Mem {
         unsafe { self.dev.download(to, ptr) }
     }
 
+    /// Copies `n` words of `other`'s memory, from word `from[1]` of address
+    /// `from[0]` on, to word `at` of this, which stays on the device. Who calls
+    /// this checked that the other has as many, and orders the two devices.
+    pub(super) fn pull(
+        &mut self,
+        at: usize,
+        other: super::Beside,
+        from: (u64, usize),
+        n: usize,
+    ) -> Result<()> {
+        if at.checked_add(n).is_none_or(|e| e > self.words) {
+            return Err(SHORT);
+        }
+        let to = self.written() + 4 * at as u64;
+        let from = from.0 + 4 * from.1 as u64;
+        if n == 0 {
+            return Ok(());
+        }
+        // SAFETY: `n` words from `at` on lie in this memory, and as many in the
+        // other's, as the caller checked.
+        unsafe { self.dev.pull(to, other, from, 4 * n) }
+    }
+
     /// The first word, which kernels may have written, and clears it.
     pub(super) fn look(&self) -> Result<u32> {
         let mut w = [0.0f32];
@@ -189,6 +212,19 @@ pub(super) fn launch(
     errors: &Mem,
 ) -> Result<()> {
     launch_of(dev, kernel, groups, GROUP, bufs, params, errors)
+}
+
+/// The same, which may wait for the end of the step.
+pub(super) fn launch_later(
+    dev: &dyn Driver,
+    kernel: u64,
+    groups: u32,
+    bufs: &[u64],
+    params: &[i32],
+    errors: &Mem,
+) -> Result<()> {
+    // SAFETY: as for `launch_of`. Memory is given back only after `go`.
+    unsafe { dev.later(kernel, groups, GROUP, bufs, params, errors.ptr) }
 }
 
 /// The same for groups of `threads` threads.

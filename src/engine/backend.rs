@@ -250,7 +250,7 @@ impl Backend for Cpu {
     fn alloc(&self, n: usize) -> Result<Buf> {
         let mut v = Vec::new();
         v.try_reserve_exact(n)
-            .map_err(|_| StatError::InvalidParameter("out of memory"))?;
+            .map_err(|_| StatError::MemoryBudget)?;
         v.resize(n, 0.0);
         Ok(Buf::Own(v))
     }
@@ -841,7 +841,7 @@ fn matmul(a: &[f32], va: &View, b: &[f32], vb: &View, out: &mut [f32]) -> Result
         }
     });
     if failed.into_inner() {
-        return Err(StatError::InvalidParameter("out of memory"));
+        return Err(StatError::MemoryBudget);
     }
     Ok(())
 }
@@ -1070,30 +1070,35 @@ pub(super) fn philox(seed: u64, i: u64, s: [u32; 2]) -> [u32; 4] {
 }
 
 /// Go mimir's `fillRand`, element for element.
-#[allow(clippy::cast_possible_truncation)]
 fn rand(seed: u64, normal: bool, out: &mut [f32]) {
-    const S: f64 = 1.0 / 16_777_216.0;
     par::rows(out, 1, if normal { 64 } else { 8 }, |first, blk| {
-        let mut at = 0;
-        while at < blk.len() {
-            let i = first + at;
-            let w = philox(seed, (i / 4) as u64, [0, 0]);
-            let n = (4 - i % 4).min(blk.len() - at);
-            for l in i % 4..i % 4 + n {
-                blk[at] = if normal {
-                    let p = l & !1;
-                    let u1 = f64::from((w[p] >> 8) + 1) * S;
-                    let u2 = f64::from(w[p + 1] >> 8) * S;
-                    let r = (-2.0 * gomath::ln(u1)).sqrt();
-                    let (sin, cos) = gomath::sin_cos(2.0 * std::f64::consts::PI * u2);
-                    (r * if l & 1 == 0 { cos } else { sin }) as f32
-                } else {
-                    (f64::from(w[l] >> 8) * S) as f32
-                };
-                at += 1;
-            }
-        }
+        rand_from(seed, normal, first, blk);
     });
+}
+
+/// The numbers of `seed` from the one at `first` on.
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) fn rand_from(seed: u64, normal: bool, first: usize, out: &mut [f32]) {
+    const S: f64 = 1.0 / 16_777_216.0;
+    let mut at = 0;
+    while at < out.len() {
+        let i = first + at;
+        let w = philox(seed, (i / 4) as u64, [0, 0]);
+        let n = (4 - i % 4).min(out.len() - at);
+        for l in i % 4..i % 4 + n {
+            out[at] = if normal {
+                let p = l & !1;
+                let u1 = f64::from((w[p] >> 8) + 1) * S;
+                let u2 = f64::from(w[p + 1] >> 8) * S;
+                let r = (-2.0 * gomath::ln(u1)).sqrt();
+                let (sin, cos) = gomath::sin_cos(2.0 * std::f64::consts::PI * u2);
+                (r * if l & 1 == 0 { cos } else { sin }) as f32
+            } else {
+                (f64::from(w[l] >> 8) * S) as f32
+            };
+            at += 1;
+        }
+    }
 }
 
 impl Instr {

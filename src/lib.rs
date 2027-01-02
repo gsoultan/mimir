@@ -97,6 +97,8 @@ pub mod engine;
 mod error;
 mod families;
 pub mod forecast;
+#[cfg(doc)]
+pub mod from_go;
 pub mod hypothesis;
 pub mod linalg;
 pub mod llm;

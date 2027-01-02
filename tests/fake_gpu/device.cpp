@@ -33,8 +33,10 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -645,21 +647,73 @@ void group(const Kernel &k, void **args, unsigned bid) {
 }
 
 std::mutex lock;
-std::vector<std::function<void()>> queue;
-// The launches in it. A driver's queue takes about a thousand, and a full one keeps
-// the processor busy.
-int launched = 0;
 
-void drain() {
-	auto q = std::move(queue);
-	queue.clear();
-	launched = 0;
-	for (auto &f : q) f();
+// A launch of a kernel.
+struct Launch {
+	Kernel k;
+	unsigned groups, threads;
+	std::vector<uint64_t> p;
+	std::vector<int> v;
+	void run();
+};
+
+// What a queue does, one after another. A kernel's launch can be changed in a graph.
+struct Item {
+	std::function<void()> f;
+	std::shared_ptr<Launch> kernel;
+	void run() const { kernel ? kernel->run() : f(); }
+};
+
+struct Graph {
+	std::vector<Item> items;
+	void *last;
+};
+
+// The queue of a device. Each does its work only when it is waited for, so that
+// what one needs from another is missing unless it waits for that.
+struct Stream {
+	int dev;
+	std::deque<Item> items;
+	// The launches in it. A driver's queue takes about a thousand, and a full one
+	// keeps the processor busy.
+	int launched;
+	Graph *graph;
+};
+
+Stream &stream(void *s) {
+	if (!s) die("no stream");
+	return *(Stream *)s;
 }
+
+void push(void *to, Item i, bool launch = false) {
+	Stream &s = stream(to);
+	if (s.graph) {
+		if (!launch) die("no launch is part of a graph");
+		s.graph->items.push_back(i);
+		s.graph->last = i.kernel.get();
+		return;
+	}
+	if (launch && ++s.launched > 1000) die("a full queue");
+	s.items.push_back(i);
+}
+
+void drain(Stream &s) {
+	if (s.graph) die("a wait while a graph is recorded");
+	while (!s.items.empty()) {
+		Item i = std::move(s.items.front());
+		s.items.pop_front();
+		i.run();
+	}
+	s.launched = 0;
+}
+
+// The device that the calls of a thread are for.
+thread_local int device = 0;
 
 struct Block {
 	char *map;
 	size_t size;
+	int dev;
 };
 std::map<uint64_t, Block> blocks;
 
@@ -670,12 +724,12 @@ void segv(int, siginfo_t *i, void *) {
 	signal(SIGSEGV, SIG_DFL);
 }
 
-// Whether `n` bytes from `p` on lie in one buffer.
-bool inside(uint64_t p, size_t n) {
+// Whether `n` bytes from `p` on lie in one buffer of a device.
+bool inside(uint64_t p, size_t n, int dev) {
 	auto b = blocks.upper_bound(p);
 	if (b == blocks.begin()) return false;
 	--b;
-	return p + n <= b->first + b->second.size;
+	return p + n <= b->first + b->second.size && b->second.dev == dev;
 }
 
 int allocate(uint64_t *p, size_t n) {
@@ -688,7 +742,7 @@ int allocate(uint64_t *p, size_t n) {
 	char *at = m + size - page - (n + 3) / 4 * 4;
 	memset(at, 0xff, n);
 	*p = (uint64_t)at;
-	blocks[*p] = {m, n};
+	blocks[*p] = {m, n, device};
 	static bool once = false;
 	if (!once) {
 		once = true;
@@ -710,35 +764,113 @@ int release(uint64_t p) {
 	return 0;
 }
 
-int copy(char *to, const char *from, size_t n, uint64_t dev) {
+int copy(char *to, const char *from, size_t n, uint64_t dev, void *s) {
 	std::lock_guard<std::mutex> g(lock);
-	if (!inside(dev, n)) die("a copy past the end of a buffer");
-	queue.push_back([=] { memcpy(to, from, n); });
+	if (!inside(dev, n, stream(s).dev)) die("a copy past the end of a buffer");
+	push(s, {[=] { memcpy(to, from, n); }, nullptr});
 	return 0;
 }
 
-int launch(void *f, unsigned groups, unsigned threads, void **args) {
+// A copy from one device to another.
+int across(uint64_t to, int mine, uint64_t from, int other, size_t n, void *s) {
 	std::lock_guard<std::mutex> g(lock);
+	if (mine != stream(s).dev) die("a copy to another device's memory");
+	if (!inside(to, n, mine) || !inside(from, n, other)) die("a copy past the end of a buffer");
+	push(s, {[=] { memmove((char *)to, (const char *)from, n); }, nullptr});
+	return 0;
+}
+
+Launch launch_of(void *f, unsigned groups, unsigned threads, void **args) {
 	const Kernel k = *(Kernel *)f;
 	if (!threads || threads % 32 || threads > THREADS) die("a group of another size");
-	if (++launched > 1000) die("a full queue");
 	// The addresses come first, then the parameters, and the error word.
 	const int n = k.args, words = k.words;
 	std::vector<uint64_t> p(n);
 	std::vector<int> v((int *)args[n - 2], (int *)args[n - 2] + words);
 	for (int i = 0; i < n; i++)
 		if (i != n - 2) p[i] = *(uint64_t *)args[i];
-	queue.push_back([=]() mutable {
-		std::vector<void *> a(n);
-		for (int i = 0; i < n; i++) a[i] = i == n - 2 ? (void *)v.data() : (void *)&p[i];
-		*k.sys = &sys;
-		sys.wait = wait;
-		sys.down = down;
-		sys.across = across;
-		sys.product = product;
-		sys.dim = threads;
-		for (unsigned b = 0; b < groups; b++) group(k, a.data(), b);
-	});
+	return {k, groups, threads, p, v};
+}
+
+void Launch::run() {
+	const int n = k.args;
+	std::vector<void *> a(n);
+	for (int i = 0; i < n; i++) a[i] = i == n - 2 ? (void *)v.data() : (void *)&p[i];
+	*k.sys = &sys;
+	sys.wait = wait;
+	sys.down = down;
+	sys.across = across;
+	sys.product = product;
+	sys.dim = threads;
+	for (unsigned b = 0; b < groups; b++) group(k, a.data(), b);
+}
+
+int launch(void *f, unsigned groups, unsigned threads, void **args, void *s) {
+	std::lock_guard<std::mutex> g(lock);
+	push(s, {nullptr, std::make_shared<Launch>(launch_of(f, groups, threads, args))}, true);
+	return 0;
+}
+
+// --- Graphs ---
+
+int begin_graph(void *s, int mode) {
+	std::lock_guard<std::mutex> g(lock);
+	if (mode != 1 || stream(s).graph) die("a graph of another thread");
+	stream(s).graph = new Graph();
+	return 0;
+}
+
+int end_graph(void *s, void **graph) {
+	std::lock_guard<std::mutex> g(lock);
+	*graph = stream(s).graph;
+	stream(s).graph = nullptr;
+	return *graph ? 0 : 1;
+}
+
+int capture_info(void *s, int *status, uint64_t *id, void **graph, void ***deps, size_t *n) {
+	std::lock_guard<std::mutex> g(lock);
+	Graph *now = stream(s).graph;
+	*status = now != nullptr;
+	*id = 1;
+	*graph = now;
+	*deps = now ? &now->last : nullptr;
+	*n = now && !now->items.empty();
+	return 0;
+}
+
+// What is launched, which has its own launches. A graph's kernels are found in it by
+// their places.
+struct Exec {
+	Graph *of;
+	std::vector<Item> items;
+	int launches;
+};
+
+int instantiate(void **exec, void *graph) {
+	std::lock_guard<std::mutex> g(lock);
+	Exec *e = new Exec{(Graph *)graph, ((Graph *)graph)->items, 0};
+	for (Item &i : e->items)
+		if (i.kernel) i.kernel = std::make_shared<Launch>(*i.kernel);
+	*exec = e;
+	return 0;
+}
+
+int update(void *exec, void *node, void *f, unsigned groups, unsigned threads, void **args) {
+	std::lock_guard<std::mutex> g(lock);
+	Exec &e = *(Exec *)exec;
+	for (size_t i = 0; i < e.items.size(); i++)
+		if (node && e.of->items[i].kernel.get() == node) {
+			// A launch under way keeps its own.
+			e.items[i].kernel = std::make_shared<Launch>(launch_of(f, groups, threads, args));
+			return 0;
+		}
+	return 1;
+}
+
+int launch_graph(void *exec, void *s) {
+	std::lock_guard<std::mutex> g(lock);
+	auto items = ((Exec *)exec)->items;
+	push(s, {[=] { for (const Item &i : items) i.run(); }, nullptr}, true);
 	return 0;
 }
 
@@ -754,19 +886,44 @@ struct Event {
 	unsigned flags;
 	int asked, open;
 	double at;
+	Stream *on;
+	// Whether its last mark is ahead.
+	std::shared_ptr<bool> ahead;
 };
 
-int record(void *event) {
+int record(void *event, void *s) {
 	std::lock_guard<std::mutex> g(lock);
 	Event *e = (Event *)event;
 	e->asked = 0;
 	e->open++;
-	queue.push_back([=] {
+	e->on = &stream(s);
+	auto ahead = e->ahead = std::make_shared<bool>(true);
+	push(s, {[=] {
 		timespec t;
 		clock_gettime(CLOCK_MONOTONIC, &t);
 		e->at = t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 		e->open--;
-	});
+		*ahead = false;
+	}, nullptr});
+	return 0;
+}
+
+// The queue goes on once the mark that an event has now is reached, in whichever
+// queue it is.
+int follow(void *s, void *event) {
+	std::lock_guard<std::mutex> g(lock);
+	Event *e = (Event *)event;
+	Stream *on = e->on;
+	if (!on || on == (Stream *)s) return 0;
+	auto ahead = e->ahead;
+	push(s, {[=] {
+		while (*ahead) {
+			if (on->items.empty()) die("queues that wait for each other");
+			Item i = std::move(on->items.front());
+			on->items.pop_front();
+			i.run();
+		}
+	}, nullptr});
 	return 0;
 }
 
@@ -776,7 +933,7 @@ int query(void *event, bool sleep) {
 	Event *e = (Event *)event;
 	if (sleep && !(e->flags & 1)) die("an event that keeps the processor busy");
 	if (!sleep && e->open && e->asked++ < 2) return 600;
-	drain();
+	if (e->on) drain(*e->on);
 	return 0;
 }
 
@@ -790,10 +947,9 @@ int elapsed(float *ms, void *a, void *b) {
 }
 
 int gemm(int m, int n, int k, uint64_t a, int lda, int64_t sa, bool ta, uint64_t b, int ldb, int64_t sb, bool tb,
-	float keep, uint64_t c, int ldc, int64_t sc, int batch) {
+	float keep, uint64_t c, int ldc, int64_t sc, int batch, void *on) {
 	std::lock_guard<std::mutex> g(lock);
-	if (++launched > 1000) die("a full queue");
-	queue.push_back([=] {
+	push(*(void **)on, {[=] {
 		for (int t = 0; t < batch; t++) {
 			const float *x = (float *)a + t * sa, *y = (float *)b + t * sb;
 			float *z = (float *)c + t * sc;
@@ -807,7 +963,7 @@ int gemm(int m, int n, int k, uint64_t a, int lda, int64_t sa, bool ta, uint64_t
 					z[j * (int64_t)ldc + i] = (float)s;
 				}
 		}
-	});
+	}, nullptr}, true);
 	return 0;
 }
 
@@ -822,11 +978,13 @@ int hipInit(unsigned) { return 0; }
 int cuDeviceGetCount(int *n) { return *n = 2, 0; }
 int hipGetDeviceCount(int *n) { return *n = 2, 0; }
 int cuDeviceGet(int *d, int n) { return *d = n, 0; }
-int cuDevicePrimaryCtxRetain(void **c, int) { return *c = (void *)1, 0; }
-int cuCtxSetCurrent(void *) { return 0; }
-int hipSetDevice(int) { return 0; }
-int cuStreamCreate(void **s, unsigned) { return *s = (void *)2, 0; }
-int hipStreamCreate(void **s) { return *s = (void *)2, 0; }
+int cuDevicePrimaryCtxRetain(void **c, int d) { return *c = (void *)(intptr_t)(d + 1), 0; }
+int cuCtxSetCurrent(void *c) { return device = (int)(intptr_t)c - 1, 0; }
+int hipSetDevice(int d) { return device = d, 0; }
+int cuStreamCreate(void **s, unsigned) { return *s = new Stream{device, {}, 0, nullptr}, 0; }
+int hipStreamCreate(void **s) { return cuStreamCreate(s, 0); }
+int cuStreamWaitEvent(void *s, void *e, unsigned) { return follow(s, e); }
+int hipStreamWaitEvent(void *s, void *e, unsigned) { return follow(s, e); }
 // The second device is of a newer kind than the first, 8.9 and 8.6.
 int cuDeviceGetAttribute(int *v, int what, int dev) {
 	return *v = what == 75 ? 8 : what == 76 && dev == 1 ? 9 : 6, 0;
@@ -842,17 +1000,17 @@ int hipGetDevicePropertiesR0600(char *p, int dev) {
 	return 0;
 }
 
-int cuStreamSynchronize(void *) {
+int cuStreamSynchronize(void *s) {
 	std::lock_guard<std::mutex> g(lock);
-	drain();
+	drain(stream(s));
 	return 0;
 }
 int hipStreamSynchronize(void *s) { return cuStreamSynchronize(s); }
 
-int cuEventCreate(void **e, unsigned flags) { return *e = new Event{flags, 0, 0, 0}, 0; }
+int cuEventCreate(void **e, unsigned flags) { return *e = new Event{flags, 0, 0, 0, nullptr, nullptr}, 0; }
 int hipEventCreateWithFlags(void **e, unsigned flags) { return cuEventCreate(e, flags); }
-int cuEventRecord(void *e, void *) { return record(e); }
-int hipEventRecord(void *e, void *) { return record(e); }
+int cuEventRecord(void *e, void *s) { return record(e, s); }
+int hipEventRecord(void *e, void *s) { return record(e, s); }
 int cuEventQuery(void *e) { return query(e, false); }
 int hipEventQuery(void *e) { return query(e, false); }
 int cuEventSynchronize(void *e) { return query(e, true); }
@@ -881,31 +1039,78 @@ int hipModuleGetFunction(void **f, void *lib, const char *n) { return cuModuleGe
 int cuFuncGetAttribute(int *v, int, void *) { return *v = 1024, 0; }
 int hipFuncGetAttribute(int *v, int, void *) { return *v = 1024, 0; }
 
-int cuLaunchKernel(void *f, unsigned gx, unsigned, unsigned, unsigned bx, unsigned, unsigned, unsigned, void *,
+int cuLaunchKernel(void *f, unsigned gx, unsigned, unsigned, unsigned bx, unsigned, unsigned, unsigned, void *s,
 	void **args, void **) {
-	return launch(f, gx, bx, args);
+	return launch(f, gx, bx, args, s);
 }
-int hipModuleLaunchKernel(void *f, unsigned gx, unsigned, unsigned, unsigned bx, unsigned, unsigned, unsigned, void *,
+int hipModuleLaunchKernel(void *f, unsigned gx, unsigned, unsigned, unsigned bx, unsigned, unsigned, unsigned, void *s,
 	void **args, void **) {
-	return launch(f, gx, bx, args);
+	return launch(f, gx, bx, args, s);
 }
 
 int cuMemAlloc_v2(uint64_t *p, size_t n) { return allocate(p, n); }
 int hipMalloc(uint64_t *p, size_t n) { return allocate(p, n); }
 int cuMemFree_v2(uint64_t p) { return release(p); }
 int hipFree(uint64_t p) { return release(p); }
-int cuMemcpyHtoDAsync_v2(uint64_t to, const void *from, size_t n, void *) {
-	return copy((char *)to, (const char *)from, n, to);
+int cuMemcpyHtoDAsync_v2(uint64_t to, const void *from, size_t n, void *s) {
+	return copy((char *)to, (const char *)from, n, to, s);
 }
-int hipMemcpyHtoDAsync(uint64_t to, const void *from, size_t n, void *) {
-	return copy((char *)to, (const char *)from, n, to);
+int hipMemcpyHtoDAsync(uint64_t to, const void *from, size_t n, void *s) {
+	return copy((char *)to, (const char *)from, n, to, s);
 }
-int cuMemcpyDtoHAsync_v2(void *to, uint64_t from, size_t n, void *) {
-	return copy((char *)to, (const char *)from, n, from);
+int cuMemcpyDtoHAsync_v2(void *to, uint64_t from, size_t n, void *s) {
+	return copy((char *)to, (const char *)from, n, from, s);
 }
-int hipMemcpyDtoHAsync(void *to, uint64_t from, size_t n, void *) {
-	return copy((char *)to, (const char *)from, n, from);
+int hipMemcpyDtoHAsync(void *to, uint64_t from, size_t n, void *s) {
+	return copy((char *)to, (const char *)from, n, from, s);
 }
+
+int cuMemcpyDtoDAsync_v2(uint64_t to, uint64_t from, size_t n, void *s) { return across(to, device, from, device, n, s); }
+int hipMemcpyDtoDAsync(uint64_t to, uint64_t from, size_t n, void *s) { return across(to, device, from, device, n, s); }
+int cuMemcpyPeerAsync(uint64_t to, void *me, uint64_t from, void *other, size_t n, void *s) {
+	return across(to, (int)(intptr_t)me - 1, from, (int)(intptr_t)other - 1, n, s);
+}
+int hipMemcpyPeerAsync(uint64_t to, int me, uint64_t from, int other, size_t n, void *s) {
+	return across(to, me, from, other, n, s);
+}
+
+struct CudaNode {
+	void *f;
+	unsigned groups[3], threads[3], shared;
+	void **args;
+	void *extra, *kernel, *context;
+};
+struct HipNode {
+	unsigned threads[3];
+	void *extra, *f;
+	unsigned groups[3];
+	void **args;
+	unsigned shared;
+};
+int cuStreamBeginCapture_v2(void *s, int mode) { return begin_graph(s, mode); }
+int hipStreamBeginCapture(void *s, int mode) { return begin_graph(s, mode); }
+int cuStreamEndCapture(void *s, void **graph) { return end_graph(s, graph); }
+int hipStreamEndCapture(void *s, void **graph) { return end_graph(s, graph); }
+int cuStreamGetCaptureInfo_v2(void *s, int *status, uint64_t *id, void **graph, void ***deps, size_t *n) {
+	return capture_info(s, status, id, graph, deps, n);
+}
+int hipStreamGetCaptureInfo_v2(void *s, int *status, uint64_t *id, void **graph, void ***deps, size_t *n) {
+	return capture_info(s, status, id, graph, deps, n);
+}
+int cuGraphInstantiateWithFlags(void **e, void *graph, unsigned long long) { return instantiate(e, graph); }
+int hipGraphInstantiateWithFlags(void **e, void *graph, unsigned long long) { return instantiate(e, graph); }
+int cuGraphExecKernelNodeSetParams_v2(void *e, void *node, const CudaNode *p) {
+	return update(e, node, p->f, p->groups[0], p->threads[0], p->args);
+}
+int hipGraphExecKernelNodeSetParams(void *e, void *node, const HipNode *p) {
+	return update(e, node, p->f, p->groups[0], p->threads[0], p->args);
+}
+int cuGraphLaunch(void *e, void *s) { return launch_graph(e, s); }
+int hipGraphLaunch(void *e, void *s) { return launch_graph(e, s); }
+int cuGraphExecDestroy(void *e) { return delete (Exec *)e, 0; }
+int hipGraphExecDestroy(void *e) { return delete (Exec *)e, 0; }
+int cuGraphDestroy(void *g) { return delete (Graph *)g, 0; }
+int hipGraphDestroy(void *g) { return delete (Graph *)g, 0; }
 
 // --- Both compilers ---
 
@@ -968,18 +1173,19 @@ int hiprtcGetCode(void *p, char *s) { return nvrtcGetPTX(p, s); }
 
 // --- Both libraries of products ---
 
-int cublasCreate_v2(void **h) { return *h = (void *)3, 0; }
-int hipblasCreate(void **h) { return *h = (void *)3, 0; }
-int cublasSetStream_v2(void *, void *) { return 0; }
-int hipblasSetStream(void *, void *) { return 0; }
-int cublasSgemmStridedBatched(void *, int ta, int tb, int m, int n, int k, const float *, uint64_t a, int lda,
+// A handle is the stream that it has.
+int cublasCreate_v2(void **h) { return *h = new void *(nullptr), 0; }
+int hipblasCreate(void **h) { return cublasCreate_v2(h); }
+int cublasSetStream_v2(void *h, void *s) { return *(void **)h = s, 0; }
+int hipblasSetStream(void *h, void *s) { return *(void **)h = s, 0; }
+int cublasSgemmStridedBatched(void *h, int ta, int tb, int m, int n, int k, const float *, uint64_t a, int lda,
 	int64_t sa, uint64_t b, int ldb, int64_t sb, const float *keep, uint64_t c, int ldc, int64_t sc, int batch) {
 	if ((ta | tb) & ~1) die("not an operation of cuBLAS");
-	return gemm(m, n, k, a, lda, sa, ta, b, ldb, sb, tb, *keep, c, ldc, sc, batch);
+	return gemm(m, n, k, a, lda, sa, ta, b, ldb, sb, tb, *keep, c, ldc, sc, batch, h);
 }
-int hipblasSgemmStridedBatched(void *, int ta, int tb, int m, int n, int k, const float *, uint64_t a, int lda,
+int hipblasSgemmStridedBatched(void *h, int ta, int tb, int m, int n, int k, const float *, uint64_t a, int lda,
 	int64_t sa, uint64_t b, int ldb, int64_t sb, const float *keep, uint64_t c, int ldc, int64_t sc, int batch) {
 	if (ta < 111 || ta > 112 || tb < 111 || tb > 112) die("not an operation of hipBLAS");
-	return gemm(m, n, k, a, lda, sa, ta == 112, b, ldb, sb, tb == 112, *keep, c, ldc, sc, batch);
+	return gemm(m, n, k, a, lda, sa, ta == 112, b, ldb, sb, tb == 112, *keep, c, ldc, sc, batch, h);
 }
 }

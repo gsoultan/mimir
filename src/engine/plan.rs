@@ -49,7 +49,7 @@ const MAX_PLANS: usize = 128;
 /// The number of the next kernel.
 static KERNELS: AtomicU64 = AtomicU64::new(0);
 
-const OVER: StatError = StatError::InvalidParameter("the memory limit of the engine is reached");
+const OVER: StatError = StatError::MemoryBudget;
 
 // --- Memory ---
 
@@ -228,6 +228,19 @@ struct Plan {
 pub(super) struct Recording {
     plan: Plan,
     nodes: Vec<u32>,
+}
+
+impl Recording {
+    /// Takes over the constants and seeds that the graph has now.
+    pub(super) fn fill(&mut self, g: &Graph) {
+        if self
+            .nodes
+            .last()
+            .is_none_or(|&n| (n as usize) < g.nodes.len())
+        {
+            self.plan.fill(g, &self.nodes);
+        }
+    }
 }
 
 /// The plans made so far, and the scratch of finding them.

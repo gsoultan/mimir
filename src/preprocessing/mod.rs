@@ -25,6 +25,49 @@ use crate::linalg::Matrix;
 use crate::ml::{check_out, check_predict, check_train, try_vec, Transform};
 use crate::random::Rng;
 
+/// The mean of the values of each column that are not missing, NaN; 0 of a
+/// column without any.
+///
+/// # Errors
+///
+/// [`StatError::EmptyInput`] without rows or columns, and
+/// [`StatError::InvalidParameter`] if a value is infinite.
+pub fn present_means(x: &Matrix) -> Result<Vec<f64>> {
+    if x.rows() == 0 || x.cols() == 0 {
+        return Err(StatError::EmptyInput);
+    }
+    if x.as_slice().iter().any(|v| v.is_infinite()) {
+        return Err(StatError::InvalidParameter("values must not be infinite"));
+    }
+    let (mut mean, mut seen) = (try_vec(x.cols(), 0.0)?, try_vec(x.cols(), 0.0)?);
+    for i in 0..x.rows() {
+        let to = mean.iter_mut().zip(seen.iter_mut());
+        for ((m, n), v) in to.zip(x.row(i)).filter(|(_, v)| !v.is_nan()) {
+            *n += 1.0;
+            *m += (v - *m) / *n;
+        }
+    }
+    Ok(mean)
+}
+
+/// Puts `with`, a number for each column, where `x` has no value, NaN. Never
+/// allocates.
+///
+/// # Errors
+///
+/// [`StatError::DimensionMismatch`] if `with` has not as many numbers.
+pub fn fill_missing(x: &mut Matrix, with: &[f64]) -> Result<()> {
+    crate::ml::check_len(x.cols(), with.len())?;
+    for row in x.as_mut_slice().chunks_exact_mut(with.len().max(1)) {
+        for (v, f) in row.iter_mut().zip(with) {
+            if v.is_nan() {
+                *v = *f;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Standardizes each column to mean 0 and standard deviation 1
 /// (population form), like scikit-learn's `StandardScaler`. A constant
 /// column keeps scale 1.
@@ -77,21 +120,40 @@ impl StandardScaler {
             }
         }
         let n = x.rows() as f64;
-        let scale = m2
+        Ok(self.made(mean, m2.iter().map(|s| (s / n).sqrt())))
+    }
+
+    /// As [`fit`](Self::fit), from the values that are not missing, NaN. A
+    /// column without values gets mean 0 and scale 1.
+    ///
+    /// # Errors
+    ///
+    /// As [`present_means`].
+    pub fn fit_present(&self, x: &Matrix) -> Result<FittedStandardScaler> {
+        let mean = present_means(x)?;
+        let (mut m2, mut seen) = (try_vec(x.cols(), 0.0)?, try_vec(x.cols(), 0.0)?);
+        for i in 0..x.rows() {
+            let to = m2.iter_mut().zip(seen.iter_mut()).zip(&mean);
+            for (((s, n), m), v) in to.zip(x.row(i)).filter(|(_, v)| !v.is_nan()) {
+                *s += (v - m) * (v - m);
+                *n += 1.0;
+            }
+        }
+        let spread = m2
             .iter()
-            .map(|s| {
-                let sd = (s / n).sqrt();
-                if sd > 0.0 && self.with_std {
-                    sd
-                } else {
-                    1.0
-                }
-            })
+            .zip(&seen)
+            .map(|(s, n)| (s / f64::max(*n, 1.0)).sqrt());
+        Ok(self.made(mean, spread))
+    }
+
+    fn made(&self, mut mean: Vec<f64>, spread: impl Iterator<Item = f64>) -> FittedStandardScaler {
+        let scale = spread
+            .map(|sd| if sd > 0.0 && self.with_std { sd } else { 1.0 })
             .collect();
         if !self.with_mean {
             mean.iter_mut().for_each(|m| *m = 0.0);
         }
-        Ok(FittedStandardScaler { mean, scale })
+        FittedStandardScaler { mean, scale }
     }
 }
 
@@ -114,6 +176,13 @@ impl FittedStandardScaler {
             }
         }
         Ok(())
+    }
+
+    /// As [`transform_in_place`](Self::transform_in_place), and a missing
+    /// value, NaN, becomes 0, which the mean does too. Never allocates.
+    pub fn transform_present_in_place(&self, x: &mut Matrix) -> Result<()> {
+        fill_missing(x, &self.mean)?;
+        self.transform_in_place(x)
     }
 
     /// Undoes [`transform_in_place`](Self::transform_in_place). Never allocates.
@@ -297,6 +366,44 @@ pub fn stratified_k_fold(
         }
     }
     Ok(folds)
+}
+
+/// Trains and scores a model of any kind `k` times: the `n` rows are
+/// shuffled by `seed` into `k` folds of about equal size ([`k_fold`]), and
+/// for each `score` gets the rows to learn from and those to score the
+/// result on. Returns the `k` scores.
+///
+/// ```
+/// use mimir::ml::{LinearRegression, Predict};
+/// use mimir::preprocessing::{cross_validate, take, take_rows};
+/// use mimir::linalg::Matrix;
+///
+/// let x = Matrix::from_vec(40, 1, (0..40).map(f64::from).collect())?;
+/// let y: Vec<f64> = (0..40).map(|i| 3.0 * f64::from(i) + 1.0).collect();
+/// let scores = cross_validate(40, 5, 7, |learn, held| {
+///     let model = LinearRegression::new().fit(&take_rows(&x, learn)?, &take(&y, learn)?)?;
+///     let (p, y) = (model.predict(&take_rows(&x, held)?)?, take(&y, held)?);
+///     Ok(p.iter().zip(&y).map(|(p, y)| (p - y).abs()).sum::<f64>())
+/// })?;
+/// assert_eq!(scores.len(), 5);
+/// assert!(scores.iter().all(|s| *s < 1e-6));
+/// # Ok::<(), mimir::StatError>(())
+/// ```
+///
+/// # Errors
+///
+/// As [`k_fold`], and the first error of `score`.
+pub fn cross_validate<S>(
+    n: usize,
+    k: usize,
+    seed: u64,
+    mut score: impl FnMut(&[usize], &[usize]) -> Result<S>,
+) -> Result<Vec<S>> {
+    let folds = k_fold(n, k, Some(&mut Rng::seed_from_u64(seed)))?;
+    folds
+        .iter()
+        .map(|(learn, held)| score(learn, held))
+        .collect()
 }
 
 /// The rows of `x` at `indices`, in that order.

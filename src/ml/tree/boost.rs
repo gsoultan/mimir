@@ -22,6 +22,7 @@ use super::group::{Group, Shared};
 use super::grow::{Criterion, GrowConfig, GrowWork, Grower, Ridge, Tree, CAT_SMOOTH};
 use super::levels;
 use super::linear::{Liner, Whole, SURE};
+use super::look::FittedTree;
 use super::quant::{QuantGrower, QuantWork, MAX_CLASSES};
 use super::sampled::{Rounds, MAX_OUTPUTS};
 use super::scored;
@@ -2269,6 +2270,18 @@ macro_rules! booster_accessors {
         /// early stopping).
         pub fn n_rounds(&self) -> usize {
             self.b.best_round + 1
+        }
+
+        /// The trees, to look at: one for each output in every round, or one
+        /// a round if its leaves hold a value for each. What a row gets from
+        /// all is added to [`base`](Self::base).
+        pub fn trees(&self) -> impl ExactSizeIterator<Item = FittedTree<'_>> + '_ {
+            self.b.trees.iter().map(FittedTree::of)
+        }
+
+        /// What each output starts from, before any tree.
+        pub fn base(&self) -> &[f64] {
+            &self.b.base
         }
 
         /// Each feature's share of the total split gain; sums to 1 unless

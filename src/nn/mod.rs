@@ -117,9 +117,42 @@ pub enum LayerState<'a> {
 
 /// `U(−b, b)` values for a new parameter.
 pub(crate) fn uniform<T: Float>(dims: &[usize], bound: f64, rng: &mut Rng) -> Result<Tensor<T>> {
+    if let Some(seed) = rng.next_seed() {
+        return as_go(Tensor::rand_seeded(seed, dims)?, bound);
+    }
     let mut t = Tensor::zeros(dims)?;
     for v in t.data_mut() {
         *v = T::from_f64(bound * (2.0 * rng.next_f64() - 1.0));
+    }
+    Ok(t)
+}
+
+/// Numbers from `[0, 1)` as weights from `[−bound, bound)`, rounded as in Go.
+#[allow(clippy::cast_possible_truncation)]
+fn as_go<T: Float>(mut t: Tensor<T>, bound: f64) -> Result<Tensor<T>> {
+    let (twice, bound) = ((2.0 * bound) as f32, bound as f32);
+    for v in t.data_mut() {
+        *v = T::from_f64(f64::from(v.to_f64() as f32 * twice - bound));
+    }
+    Ok(t)
+}
+
+/// As [`uniform`] for the weights `[inp, out]` of a product, which Go mimir
+/// has the other way round.
+pub(crate) fn uniform_turned<T: Float>(
+    [inp, out]: [usize; 2],
+    bound: f64,
+    rng: &mut Rng,
+) -> Result<Tensor<T>> {
+    let Some(seed) = rng.next_seed() else {
+        return uniform(&[inp, out], bound, rng);
+    };
+    let from: Tensor<T> = as_go(Tensor::rand_seeded(seed, &[out, inp])?, bound)?;
+    let mut t = Tensor::zeros(&[inp, out])?;
+    for (i, row) in t.data_mut().chunks_mut(out.max(1)).enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v = from.data()[j * inp + i];
+        }
     }
     Ok(t)
 }
@@ -160,6 +193,16 @@ pub struct Linear {
 }
 
 impl Linear {
+    /// How many numbers go in.
+    pub fn inputs(&self) -> usize {
+        self.inp
+    }
+
+    /// How many come out.
+    pub fn outputs(&self) -> usize {
+        self.out
+    }
+
     /// A layer with bias, initialized as PyTorch does: every value from
     /// `U(−1/√in, 1/√in)`.
     pub fn new<T: Float>(
@@ -182,7 +225,7 @@ impl Linear {
         check_dim("in must be at least 1", inp)?;
         check_dim("out must be at least 1", out)?;
         let bound = 1.0 / (inp as f64).sqrt();
-        let weight = tape.param(uniform(&[inp, out], bound, rng)?)?;
+        let weight = tape.param(uniform_turned([inp, out], bound, rng)?)?;
         let bias = if bias {
             Some(tape.param(uniform(&[out], bound, rng)?)?)
         } else {
@@ -203,6 +246,49 @@ impl Linear {
     pub fn features(&self) -> (usize, usize) {
         (self.inp, self.out)
     }
+}
+
+/// The projections to queries, keys and values of `outs` features that Go
+/// mimir has in one weight, drawn as it draws that: from `[−bound, bound)`,
+/// and biases likewise, or zero for a bound of 0.
+pub(crate) fn projections<T: Float>(
+    tape: &mut Tape<T>,
+    inp: usize,
+    outs: [usize; 3],
+    bound: f64,
+    bias: Option<f64>,
+    rng: &mut Rng,
+) -> Result<[Linear; 3]> {
+    let all = outs.iter().sum();
+    let w = uniform_turned::<T>([inp, all], bound, rng)?;
+    let b = match bias {
+        Some(b) if b > 0.0 => Some(uniform::<T>(&[all], b, rng)?),
+        Some(_) => Some(Tensor::zeros(&[all])?),
+        None => None,
+    };
+    let mut from = 0;
+    let mut part = |n: usize| -> Result<Linear> {
+        let rows = w.data().chunks(all.max(1));
+        let own: Vec<T> = rows
+            .flat_map(|r| r[from..from + n].iter().copied())
+            .collect();
+        let weight = tape.param(Tensor::from_vec(&[inp, n], own)?)?;
+        let bias = match &b {
+            Some(b) => {
+                let own = b.data()[from..from + n].to_vec();
+                Some(tape.param(Tensor::from_vec(&[n], own)?)?)
+            }
+            None => None,
+        };
+        from += n;
+        Ok(Linear {
+            weight,
+            bias,
+            inp,
+            out: n,
+        })
+    };
+    Ok([part(outs[0])?, part(outs[1])?, part(outs[2])?])
 }
 
 impl<T: Float> Module<T> for Linear {
@@ -426,6 +512,18 @@ impl LayerNorm {
         self.eps = eps;
         self
     }
+
+    /// Without a scale and a shift of its own, as PyTorch's
+    /// `elementwise_affine=False`: they stay 1 and 0.
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::InvalidParameter`] if `tape` is not the one it is on.
+    pub fn plain<T: Float>(self, tape: &mut Tape<T>) -> Result<Self> {
+        tape.set_trainable(self.gamma, false)?;
+        tape.set_trainable(self.beta, false)?;
+        Ok(self)
+    }
 }
 
 impl<T: Float> Module<T> for LayerNorm {
@@ -467,6 +565,16 @@ impl RmsNorm {
         self.eps = eps;
         self
     }
+
+    /// Without a scale of its own, which stays 1.
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::InvalidParameter`] if `tape` is not the one it is on.
+    pub fn plain<T: Float>(self, tape: &mut Tape<T>) -> Result<Self> {
+        tape.set_trainable(self.gamma, false)?;
+        Ok(self)
+    }
 }
 
 impl<T: Float> Module<T> for RmsNorm {
@@ -484,7 +592,7 @@ impl<T: Float> Module<T> for RmsNorm {
     }
 }
 
-/// Batch normalization over `[n, c]` or `[n, c, h, w]` (per channel):
+/// Batch normalization over `[n, c]`, `[n, c, l]` or `[n, c, h, w]` (per channel):
 /// batch statistics while training, running averages (momentum 0.1, the
 /// variance unbiased) when evaluating, as PyTorch's `BatchNorm1d/2d`.
 #[derive(Debug, Clone)]
@@ -504,7 +612,7 @@ pub struct BatchNorm {
 }
 
 impl BatchNorm {
-    /// For `[n, c]` inputs.
+    /// For `[n, c]` and `[n, c, l]` inputs.
     pub fn new_1d<T: Float>(tape: &mut Tape<T>, c: usize) -> Result<Self> {
         Self::make(tape, c, false)
     }
@@ -546,6 +654,25 @@ impl BatchNorm {
         self.momentum
     }
 
+    /// Sets what is added to the variance, 1e-5 if not set.
+    #[must_use]
+    pub fn eps(mut self, eps: f64) -> Self {
+        self.eps = eps;
+        self
+    }
+
+    /// Without a scale and a shift of its own, as PyTorch's
+    /// `affine=False`: they stay 1 and 0.
+    ///
+    /// # Errors
+    ///
+    /// [`StatError::InvalidParameter`] if `tape` is not the one it is on.
+    pub fn plain<T: Float>(self, tape: &mut Tape<T>) -> Result<Self> {
+        tape.set_trainable(self.gamma, false)?;
+        tape.set_trainable(self.beta, false)?;
+        Ok(self)
+    }
+
     /// Sets the share of each batch in the running averages. With `1/k` for
     /// the `k`-th batch they become plain averages.
     pub fn set_momentum(&mut self, momentum: f64) {
@@ -560,11 +687,11 @@ impl<T: Float> Module<T> for BatchNorm {
         let ok = if self.spatial {
             dims.len() == 4 && dims[1] == self.c
         } else {
-            dims.len() == 2 && dims[1] == self.c
+            matches!(dims.len(), 2 | 3) && dims[1] == self.c
         };
         if !ok {
             return Err(StatError::InvalidParameter(
-                "batch norm needs [n, c] (1d) or [n, c, h, w] (2d) with its channel count",
+                "batch norm needs [n, c] or [n, c, l] (1d) or [n, c, h, w] (2d) with its channels",
             ));
         }
         let count: usize = dims[0] * dims.get(2..).map_or(1, |r| r.iter().product());
@@ -572,7 +699,8 @@ impl<T: Float> Module<T> for BatchNorm {
             let fixed = Some((&self.running_mean[..], &self.running_var[..]));
             return tape.batch_norm(x, self.gamma, self.beta, self.eps, fixed, &mut []);
         }
-        let y = tape.batch_norm(x, self.gamma, self.beta, self.eps, None, &mut self.batch)?;
+        let (own, how) = ([self.gamma, self.beta], [self.eps, self.momentum]);
+        let y = tape.batch_norm_of(x, own, how, None, &mut self.batch)?;
         // Running statistics (the variance unbiased), outside the graph.
         let unbias = count as f64 / (count - 1) as f64;
         let mo = self.momentum;
@@ -625,6 +753,43 @@ impl Dropout {
             training: true,
         })
     }
+
+    /// The same with the seed from `rng`: one of
+    /// [`Rng::manual_seed`](crate::random::Rng::manual_seed) gives the masks
+    /// of Go mimir.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn seeded(p: f64, rng: &mut Rng) -> Result<Self> {
+        Self::of(p, rng.masks())
+    }
+
+    pub(crate) fn of(p: f64, rng: Rng) -> Result<Self> {
+        let mut d = Self::new(p, 0)?;
+        d.rng = rng;
+        Ok(d)
+    }
+}
+
+/// Dropout by Go mimir's mask of `seed`.
+#[allow(clippy::cast_possible_truncation)]
+fn as_go_drops<T: Float>(tape: &mut Tape<T>, x: Var, p: f64, seed: u64) -> Result<Var> {
+    let shape = tape.value(x)?.shape();
+    let (share, keep) = ((1.0 - p) as f32, T::from_f64(1.0 / (1.0 - p)));
+    let mut block = [0f32; 64];
+    let mask = tape.input_fn(shape.dims(), |i| {
+        let at = i % block.len();
+        if at == 0 {
+            crate::engine::rand_from(seed, false, i, &mut block);
+        }
+        if block[at] < share {
+            keep
+        } else {
+            T::ZERO
+        }
+    })?;
+    tape.dropped(x, mask, p)
 }
 
 impl<T: Float> Module<T> for Dropout {
@@ -634,6 +799,9 @@ impl<T: Float> Module<T> for Dropout {
         }
         let shape = tape.value(x)?.shape();
         let keep = T::from_f64(1.0 / (1.0 - self.p));
+        if let Some(seed) = self.rng.mask_seed() {
+            return as_go_drops(tape, x, self.p, seed);
+        }
         let (p, rng) = (self.p, &mut self.rng);
         let mv = tape.input_fn(shape.dims(), |_| {
             if rng.next_f64() < p {
@@ -642,7 +810,7 @@ impl<T: Float> Module<T> for Dropout {
                 keep
             }
         })?;
-        tape.mul(x, mv)
+        tape.dropped(x, mv, p)
     }
     fn set_training(&mut self, on: bool) {
         self.training = on;
