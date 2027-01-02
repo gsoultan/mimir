@@ -1559,6 +1559,11 @@ fn row_part(a: Mat<'_>, b: Mat<'_>, c: &mut [f32], k: usize, acc: bool) {
             return unsafe { row_avx2(a, b, c, k, acc) };
         }
     }
+    // As the tiles of this CPU round, so that a row alone has the bits it has among
+    // others.
+    #[cfg(target_arch = "aarch64")]
+    row_with(a, b, c, k, acc, f32::mul_add);
+    #[cfg(not(target_arch = "aarch64"))]
     row_with(a, b, c, k, acc, |x, y, z| x * y + z);
 }
 

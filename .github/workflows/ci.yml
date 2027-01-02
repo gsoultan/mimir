@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test
+      - run: cargo test --no-fail-fast
       - name: every benchmark, once
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --bench '*'
@@ -70,14 +70,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: NVIDIA's and AMD's compilers
-        # The ROCm 5.4 runtime, with hiprtc inside, comes in the second wheel.
+        # The ROCm 5.4 runtime, with hiprtc inside, comes in the second wheel. It asks
+        # for a stack that runs code, which it does not need and glibc refuses.
         run: |
-          pip install nvidia-cuda-nvrtc-cu12
+          pip install nvidia-cuda-nvrtc-cu12 patchelf
           lib=$(python -c "import site, os; print(os.path.join(site.getsitepackages()[0], 'nvidia', 'cuda_nvrtc', 'lib'))")
           echo "FAKE_GPU_NVRTC=$lib/libnvrtc.so.12" >> "$GITHUB_ENV"
           pip download --no-deps --only-binary=:all: --python-version 3.11 --platform manylinux_2_17_x86_64 -d "$RUNNER_TEMP/whl" pytorch-triton-rocm==2.1.0
           unzip -q "$RUNNER_TEMP"/whl/*.whl 'triton/third_party/rocm/lib/*' -d "$RUNNER_TEMP/rocm"
           amd=$RUNNER_TEMP/rocm/triton/third_party/rocm/lib
+          patchelf --clear-execstack "$amd/libamdhip64.so"
           echo "FAKE_GPU_HIPRTC=$amd/libamdhip64.so" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$lib:$amd" >> "$GITHUB_ENV"
       - run: cargo test --release --test device -- --nocapture

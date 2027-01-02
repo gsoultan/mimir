@@ -53,7 +53,7 @@ static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn repeated_runs_allocate_nothing() {
-    let _turn = TURN.lock().unwrap();
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     for name in [
         "torch-tiny-llama-kv",
         "torch-tiny-llama",
@@ -137,7 +137,7 @@ fn feeding_a_language_model_allocates_nothing() {
 /// Runs `f` until it allocates nothing: threads that have not helped yet
 /// get their scratch when they do.
 fn settles(name: &str, mut f: impl FnMut()) {
-    let _turn = TURN.lock().unwrap();
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let mut last = 0;
     for _ in 0..200 {
         let before = ALLOCS.load(Relaxed);
@@ -346,7 +346,7 @@ fn a_network_for_pictures_allocates_nothing_by_the_step_or_answer() {
     };
     for from_files in [false, true] {
         let count = |epochs: f64| {
-            let _turn = TURN.lock().unwrap();
+            let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
             let before = ALLOCS.load(Relaxed);
             fit(epochs, from_files);
             ALLOCS.load(Relaxed) - before

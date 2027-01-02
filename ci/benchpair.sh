@@ -16,7 +16,7 @@ base=$1 head=$2 count=$3 baseout=$4 headout=$5 filter=${6:-}
 # The programs of a checkout's benchmarks.
 programs() {
   [ -f "$1/Cargo.toml" ] || return 0
-  (cd "$1" && cargo bench --no-run 2>&1 | sed -n "s|.*(\\(target/[^)]*\\)).*|$1/\\1|p")
+  (cd "$1" && cargo bench --bench '*' --no-run 2>&1 | sed -n "s|.*(\\(target/[^)]*\\)).*|$1/\\1|p")
 }
 ours=$(programs "$head")
 theirs=$(programs "$base")

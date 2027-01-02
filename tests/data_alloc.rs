@@ -119,7 +119,11 @@ fn epochs_do_not_allocate() {
         let gz = dir.join("table.csv.gz");
         for path in [&csv, &gz] {
             let s = CsvShards::new([path; 5], "b", &Classes::Numbers).unwrap();
-            assert_eq!(count(s, shuffle), 0);
+            // Each epoch opens the five files again, and Windows wants their paths
+            // in UTF-16, which the standard library allocates.
+            let most = if cfg!(windows) { 5 } else { 0 };
+            let n = count(s, shuffle);
+            assert!(n <= most, "{n} for {path:?}");
         }
         std::fs::remove_file(csv).unwrap();
     }

@@ -874,8 +874,11 @@ impl FittedConvClassifier {
                     out.chunks_exact_mut(k).for_each(softmax);
                     Ok(())
                 });
-                if let (Err(e), Ok(mut d)) = (r, done.lock()) {
-                    *d = Err(e);
+                // Locked for an error alone: a Mac allocates for a mutex's first lock.
+                if let Err(e) = r {
+                    if let Ok(mut d) = done.lock() {
+                        *d = Err(e);
+                    }
                 }
             });
         done.into_inner().unwrap_or(Ok(()))
